@@ -1,0 +1,11 @@
+# Core browser automation
+playwright>=1.44.0
+
+# Desktop notifications (cross-platform). Sound uses the built-in winsound on
+# Windows, so no extra audio dependency is required.
+plyer>=2.1.0
+
+# --- Local dashboard (optional: only needed for `streamlit run dashboard.py`) ---
+streamlit>=1.30.0
+psutil>=5.9.0
+pandas>=1.5.0

@@ -1,0 +1,47 @@
+# Per-page message pools.
+# One message per line. A [Page Name] line starts that page's section and must
+# match the PageName in pages.csv (case-insensitive). Each page rotates through
+# its own list, so every cycle sends it a different message than the one before.
+# Lines under [default] are used for any page that has no section of its own.
+# Blank lines and lines starting with '#' are ignored.
+
+[default]
+Hello, tell me about your services
+What are your prices and packages?
+How can I book or place an order?
+What are your working hours and how can I reach you?
+عايز أعرف الخدمات اللي بتقدموها والأسعار
+
+[MSA Page]
+Hello, tell me about your services
+What are the tuition fees for the Pharmacy faculty?
+عايز أعرف تفاصيل كلية الهندسة والتخصصات المتاحة
+Do you offer postgraduate or master's programs?
+ما هي شروط القبول في كلية طب الأسنان؟
+How can I apply for the 2026/2027 academic year?
+Is there student bus transportation and a gym on campus?
+بمجموعي ٨٥٪؜ أقدر أدخل كلية علوم الحاسب؟
+
+[B.well Clinics Page]
+Hello, what medical services and specialties do you offer?
+How can I book an appointment with a doctor?
+What are your clinic working hours?
+Do you accept medical insurance?
+كم سعر الكشف، وهل يوجد فرع قريب مني؟
+عايز أحجز موعد، إزاي أقدر أعمل ده؟
+
+[Menatours Page]
+Hello, what travel packages do you currently offer?
+Do you arrange flight tickets and hotel bookings?
+How much is a trip to Hurghada or Sharm El Sheikh?
+Do you handle visas and airport meet-and-greet services?
+عايز أعرف عروض الرحلات المتاحة وأسعارها
+What documents do I need to book a tour with you?
+
+[Dar El Tarbiah Page]
+Hello, tell me about your school and the curricula you offer
+What are the tuition fees for the next academic year?
+How can I register my child, and what documents are required?
+What grades and stages do you accept?
+ما هي مواعيد التقديم للعام الدراسي الجديد؟
+هل يوجد باص مدرسي وأنشطة بعد اليوم الدراسي؟

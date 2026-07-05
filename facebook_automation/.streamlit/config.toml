@@ -1,0 +1,7 @@
+# Settings for the local Streamlit dashboard (`streamlit run dashboard.py`).
+# Applies to streamlit commands run from this folder.
+
+[browser]
+# Skip Streamlit's anonymous telemetry — also avoids a network call at startup,
+# which makes the dashboard come up a little faster.
+gatherUsageStats = false
