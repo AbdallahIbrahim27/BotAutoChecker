@@ -21,53 +21,14 @@ from playwright.async_api import async_playwright
 import config
 import utils
 from logger import get_logger
-from login import SessionManager
+from login import ProfileLock, ProfileLocked, SessionManager
 from messenger import MessengerClient
-from monitor import ReplyMonitor
-
-# Ground-truth dump: composer box + every leaf text node in main, flagged with
-# its x-centre and whether it is inside a conversation link (sidebar row).
-_DUMP_JS = r"""
-() => {
-  const main = document.querySelector('[role="main"]');
-  if (!main) return { composer: null, items: [] };
-  const composer = main.querySelector('[contenteditable="true"][role="textbox"]')
-                || main.querySelector('div[role="textbox"]');
-  const comp = composer ? composer.getBoundingClientRect() : null;
-  const inConvoLink = (el) => {
-    const a = el.closest('a[href]');
-    if (!a) return false;
-    const href = a.getAttribute('href') || '';
-    return href.includes('/t/') || href.includes('/messages/');
-  };
-  const items = [];
-  main.querySelectorAll('div[dir="auto"]').forEach((el) => {
-    if (el.querySelector('div[dir="auto"]')) return;
-    const text = (el.innerText || '').trim();
-    if (!text) return;
-    const r = el.getBoundingClientRect();
-    if (r.width === 0 || r.height === 0) return;
-    items.push({
-      text: text.slice(0, 60),
-      cx: Math.round((r.left + r.right) / 2),
-      left: Math.round(r.left),
-      link: inConvoLink(el),
-    });
-  });
-  return {
-    composer: comp
-      ? { left: Math.round(comp.left), right: Math.round(comp.right),
-          center: Math.round((comp.left + comp.right) / 2) }
-      : null,
-    items,
-  };
-}
-"""
+from monitor import DUMP_JS, ReplyMonitor
 
 
 async def _run(name_filter: Optional[str]) -> None:
     log = get_logger()
-    pages = utils.read_pages(config.PAGES_CSV)
+    pages = utils.read_pages(config.PAGES_CSV, logger=log)
     if name_filter:
         needle = name_filter.strip().lower()
         pages = [p for p in pages if needle in p.name.lower()]
@@ -90,15 +51,26 @@ async def _run(name_filter: Optional[str]) -> None:
                 monitor = ReplyMonitor(page, log)
                 await messenger.open_conversation(target.url)
 
-                dump = await page.evaluate(_DUMP_JS)
+                # DUMP_JS is imported from monitor so the diagnostic reports on
+                # the same traversal and sidebar filter the production reader
+                # uses; a local copy could drift and describe logic no longer
+                # in effect.
+                dump = await page.evaluate(DUMP_JS)
                 comp = dump.get("composer")
                 print(f"  composer: {comp}")
+                if not comp:
+                    print("  !! no composer found - the reader would reject this thread")
+                elif comp.get("width", 0) < config.MIN_COMPOSER_WIDTH:
+                    print(
+                        f"  !! composer is only {comp['width']}px wide (min "
+                        f"{config.MIN_COMPOSER_WIDTH}) - the reader would reject this thread"
+                    )
                 print("  all text in [role=main]  (link=inside a conversation link):")
                 for it in dump.get("items", []):
                     side = "LINK(sidebar)" if it["link"] else "             "
                     print(f"    cx={it['cx']:>5}  left={it['left']:>5}  {side} | {it['text']}")
 
-                detected = await monitor._read_bubbles()
+                detected = await monitor.read_bubbles()
                 incoming = [b["text"] for b in detected if b.get("incoming")]
                 print(f"\n  READER would treat these as INCOMING (reply candidates): {len(incoming)}")
                 for t in incoming:
@@ -113,7 +85,15 @@ def main() -> None:
         sys.stdout.reconfigure(line_buffering=True)
     except Exception:  # pragma: no cover
         pass
-    asyncio.run(_run(sys.argv[1] if len(sys.argv) > 1 else None))
+    # Take the same profile lock main.py uses: both drive the one Chromium
+    # profile, and running them together corrupts it. This replaces the docstring
+    # warning with an enforced check.
+    try:
+        with ProfileLock():
+            asyncio.run(_run(sys.argv[1] if len(sys.argv) > 1 else None))
+    except ProfileLocked as exc:
+        print(f"\n{exc}\n")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

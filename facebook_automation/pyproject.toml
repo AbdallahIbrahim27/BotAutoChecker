@@ -1,0 +1,22 @@
+# Project metadata and tool configuration.
+#
+# The modules are flat and import each other by bare name (`import config`),
+# which only resolves when the interpreter's path includes this directory.
+# Declaring it here lets pytest locate the modules without every test file
+# manipulating sys.path, and gives linters a single place to read settings from.
+
+[project]
+name = "facebook-messenger-automation"
+version = "1.1.0"
+description = "Monitors whether Facebook Page chatbots still reply, via the Messenger web UI."
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+filterwarnings = ["error::DeprecationWarning:facebook_automation.*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

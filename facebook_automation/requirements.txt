@@ -1,11 +1,28 @@
+# Dependencies are pinned to exact versions on purpose.
+#
+# This project drives a third-party web UI whose markup changes without notice,
+# and a Playwright upgrade also swaps the bundled Chromium build. With `>=`
+# ranges a fresh install months from now resolves to different code and a
+# different browser, so a selector break cannot be told apart from a dependency
+# change. Bump these deliberately, then re-run `python -m playwright install
+# chromium` and `pytest`.
+
 # Core browser automation
-playwright>=1.44.0
+playwright==1.60.0
 
 # Desktop notifications (cross-platform). Sound uses the built-in winsound on
 # Windows, so no extra audio dependency is required.
-plyer>=2.1.0
+plyer==2.1.0
 
 # --- Local dashboard (optional: only needed for `streamlit run dashboard.py`) ---
-streamlit>=1.30.0
-psutil>=5.9.0
-pandas>=1.5.0
+streamlit==1.58.0
+psutil==7.2.2
+pandas==2.3.3
+
+# Charting and navigation for the dashboard. Kept to two focused libraries on
+# purpose: each extra component pack brings its own design language (MUI,
+# shadcn, AG Grid's own themes) and renders in its own iframe, so mixing several
+# produces a page that reads as assembled rather than designed. Cards, badges,
+# tables and dialogs are built from the shared tokens in ui/theme.py instead.
+plotly==6.9.0
+streamlit-option-menu==0.4.0

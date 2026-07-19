@@ -1,6 +1,16 @@
 # Settings for the local Streamlit dashboard (`streamlit run dashboard.py`).
 # Applies to streamlit commands run from this folder.
 
+[server]
+# Bind to the loopback interface only. The dashboard can start/stop the runner
+# and rewrite the list of URLs an authenticated browser visits, so it must not
+# be reachable from the network. Set FBA_DASHBOARD_TOKEN as well if you ever
+# need to expose it (e.g. through an SSH tunnel).
+address = "127.0.0.1"
+
+# Don't auto-open a browser tab; print the URL instead.
+headless = true
+
 [browser]
 # Skip Streamlit's anonymous telemetry — also avoids a network call at startup,
 # which makes the dashboard come up a little faster.

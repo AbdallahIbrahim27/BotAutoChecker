@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -)",
+      "Bash(python -m pytest tests/ -q)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://127.0.0.1:8502/)",
+      "Bash(python -X utf8 \"C:/Users/Boudy/AppData/Local/Temp/claude/d--Programming-HELM-COMPANY-BotChecker-facebook-automation/dcb6faf2-b093-4196-87dc-93d676dc1f6f/scratchpad/drive_v2.py\")",
+      "Bash(python -X utf8 -c ' *)",
+      "Bash(python -m streamlit run dashboard.py --server.port 8502)"
+    ]
+  }
+}

@@ -6,16 +6,119 @@ a portable ``storage_state.json`` snapshot. On the very first run it opens the
 browser, lets the user log in by hand and waits until authentication succeeds.
 Subsequent runs detect the existing session and never prompt again unless it
 has expired.
+
+Only one process may use the Chromium profile at a time — ``main.py``,
+``diagnose.py`` and a dashboard-launched runner all point at the same directory,
+and concurrent access corrupts it, forcing a full re-login through 2FA. The
+profile is therefore guarded by a kernel advisory lock (:class:`ProfileLock`)
+rather than by a documented convention.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Optional
+import os
+from types import TracebackType
+from typing import Optional, Type
 
 from playwright.async_api import BrowserContext, Page, Playwright
 
 import config
+
+
+class ProfileLocked(RuntimeError):
+    """Raised when another process already holds the browser profile."""
+
+
+class ProfileLock:
+    """Exclusive advisory lock over the Chromium profile directory.
+
+    Uses the platform's kernel-level file lock (``msvcrt`` on Windows,
+    ``fcntl`` elsewhere). The advantage over a PID file is that the OS releases
+    the lock automatically when the holding process exits for any reason, so a
+    crash cannot leave a stale lock that blocks every future run — there is no
+    staleness heuristic to get wrong.
+
+    Usable as a context manager::
+
+        with ProfileLock():
+            ...
+    """
+
+    def __init__(self, path=None) -> None:
+        self._path = path or config.PROFILE_LOCK_PATH
+        self._fd: Optional[int] = None
+
+    def acquire(self) -> None:
+        """Take the lock, or raise :class:`ProfileLocked` if another run holds it."""
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self._path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            self._lock_fd(fd)
+        except OSError as exc:
+            os.close(fd)
+            raise ProfileLocked(
+                "Another process is already using the browser profile at "
+                f"{config.USER_DATA_DIR}. Stop the running automation (or the "
+                "dashboard's runner, or diagnose.py) before starting this one."
+            ) from exc
+        os.truncate(fd, 0)
+        os.write(fd, str(os.getpid()).encode("ascii"))
+        self._fd = fd
+
+    def release(self) -> None:
+        """Release the lock if held. Safe to call more than once."""
+        if self._fd is None:
+            return
+        try:
+            self._unlock_fd(self._fd)
+        except OSError:  # pragma: no cover - lock already gone
+            pass
+        try:
+            os.close(self._fd)
+        except OSError:  # pragma: no cover
+            pass
+        self._fd = None
+
+    # -- platform specifics -------------------------------------------------
+    @staticmethod
+    def _lock_fd(fd: int) -> None:
+        """Take a non-blocking exclusive lock on *fd*, raising ``OSError`` if busy."""
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    @staticmethod
+    def _unlock_fd(fd: int) -> None:
+        """Release the lock held on *fd*."""
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_UN)
+
+    # -- context manager ----------------------------------------------------
+    def __enter__(self) -> "ProfileLock":
+        self.acquire()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: Optional[Type[BaseException]],
+        exc: Optional[BaseException],
+        tb: Optional[TracebackType],
+    ) -> None:
+        self.release()
 
 
 class SessionManager:
@@ -85,15 +188,23 @@ class SessionManager:
     async def _prompt_manual_login(self, page: Page, context: BrowserContext) -> None:
         """Drive the interactive first-time login flow."""
         await self._safe_goto(page, config.LOGIN_URL)
+        minutes = config.LOGIN_WAIT_TIMEOUT // 60
         # These are deliberately ``print`` calls: they are primary instructions
-        # to the human operator, not diagnostic logging.
-        print("\n" + "=" * 60)
-        print(" FACEBOOK LOGIN REQUIRED")
-        print("=" * 60)
-        print(" A Chromium window is open. Please log in to Facebook there.")
-        print(" Complete any two-factor or checkpoint prompts as well.")
-        print(f" Waiting up to {config.LOGIN_WAIT_TIMEOUT} seconds for login...")
-        print("=" * 60 + "\n")
+        # to the human operator, not diagnostic logging. They are mirrored to the
+        # log so they are still visible when the runner is started headlessly by
+        # the dashboard, where stdout is not attached to a console.
+        banner = [
+            "=" * 60,
+            " FACEBOOK LOGIN REQUIRED",
+            "=" * 60,
+            " A Chromium window is open. Please log in to Facebook there.",
+            " Complete any two-factor or checkpoint prompts as well.",
+            f" Waiting up to {config.LOGIN_WAIT_TIMEOUT} seconds ({minutes} min) for login...",
+            "=" * 60,
+        ]
+        print("\n" + "\n".join(banner) + "\n")
+        self._log.warning("Manual Facebook login required; waiting up to %d seconds.",
+                          config.LOGIN_WAIT_TIMEOUT)
 
         await self._wait_for_login(context)
 
