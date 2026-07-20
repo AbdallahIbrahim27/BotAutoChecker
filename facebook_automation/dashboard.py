@@ -1,4 +1,4 @@
-"""Local Streamlit control panel for the Facebook Messenger automation.
+"""Local control panel for the Facebook Messenger automation.
 
 Run it on your own machine (where there is a display) with::
 
@@ -6,347 +6,214 @@ Run it on your own machine (where there is a display) with::
 
 Design: the automation itself is **not** executed inside Streamlit. Streamlit's
 script re-runs on every interaction and an infinite asyncio loop would block it,
-so instead this dashboard launches ``main.py`` as a separate background process.
-That keeps the visible Chromium window, manual login and desktop notifications
-working exactly as when run from the terminal. The dashboard then reads the
-files ``main.py`` writes (``stats.json``, ``history.csv``, ``replies.csv``,
-``errors.log``) to show live status.
+so this dashboard launches ``main.py`` as a separate background process. That
+keeps the visible Chromium window, manual login and desktop notifications
+working exactly as when run from the terminal, and the dashboard reads the files
+that process writes to show live status.
 
-The running process is tracked via a small PID file so the dashboard can be
-closed and reopened without losing control of an active run.
+**This is a privileged control surface**: it can start and stop the runner,
+rewrite the list of URLs an authenticated browser visits, and delete stored
+conversation content. It binds to localhost (see ``.streamlit/config.toml``)
+and, when ``FBA_DASHBOARD_TOKEN`` is set, requires that token first.
+
+This module is deliberately thin — routing and chrome only. Process control and
+data access live in :mod:`service`; everything visual lives under :mod:`ui`.
+Functions that tests and older callers referenced are re-exported at the bottom.
 """
 from __future__ import annotations
 
-import json
-import os
-import signal
-import subprocess
-import sys
+import hmac
 import time
-from pathlib import Path
-from typing import Optional, Tuple
 
-import pandas as pd
 import streamlit as st
 
 import config
+import service
+from ui import theme
+from ui.components import header as header_component
+from ui.components import sidebar as sidebar_component
+from ui.views import analytics_view, logs, messages, overview, pages_view, replies
+from ui.views import settings as settings_view
+from ui.views.context import load
 
-try:
-    import psutil
-except ImportError:  # pragma: no cover - psutil is listed in requirements
-    psutil = None  # type: ignore[assignment]
+APP_VERSION = "2.0.0"
 
-IS_WINDOWS = sys.platform.startswith("win")
-CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-PID_FILE: Path = config.LOGS_DIR / ".runner.pid"
-MAIN_SCRIPT: Path = config.BASE_DIR / "main.py"
+# Nav label -> (view module, page subtitle)
+ROUTES = {
+    "Dashboard":        (overview, "Live overview of every monitored page"),
+    "Send Messages":    (messages, "Outbound history and the message pool"),
+    "Received Replies": (replies, "Answers captured from monitored pages"),
+    "Pages":            (pages_view, "Per-page analytics and target list"),
+    "Analytics":        (analytics_view, "Trends across the full history"),
+    "Settings":         (settings_view, "Configuration and data management"),
+    "Logs":             (logs, "Diagnostics and the event stream"),
+}
 
 
 # ---------------------------------------------------------------------------
-# Background-process control
+# Access control
 # ---------------------------------------------------------------------------
-def read_pid() -> Optional[int]:
-    """Return the tracked runner PID, or ``None`` if there is no PID file."""
-    try:
-        return int(PID_FILE.read_text(encoding="utf-8").strip())
-    except (FileNotFoundError, ValueError):
-        return None
+def require_token() -> bool:
+    """Gate the dashboard behind ``FBA_DASHBOARD_TOKEN`` when one is configured.
 
+    Streamlit ships no authentication primitive, and this page can start
+    processes, rewrite the target list and delete data. With no token set the
+    dashboard relies solely on the localhost bind, which is fine for single-user
+    desktop use; setting one makes exposing the port safe.
+    """
+    expected = config.DASHBOARD_TOKEN
+    if not expected:
+        return True
+    if st.session_state.get("_authenticated"):
+        return True
 
-def clear_pid() -> None:
-    """Remove the PID file if present."""
-    try:
-        PID_FILE.unlink()
-    except FileNotFoundError:
-        pass
-
-
-def _pid_alive(pid: int) -> bool:
-    """Return ``True`` if *pid* is a live process (psutil preferred)."""
-    if psutil is not None:
-        try:
-            proc = psutil.Process(pid)
-            return proc.is_running() and proc.status() != psutil.STATUS_ZOMBIE
-        except psutil.Error:
-            return False
-    # Fallback without psutil: ask the OS task list (never use os.kill on
-    # Windows for liveness - there signal 0 still terminates the process).
-    if IS_WINDOWS:
-        out = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}"],
-            capture_output=True, text=True,
+    _, middle, _ = st.columns([1, 1.4, 1])
+    with middle:
+        st.markdown("<div style='height:14vh'></div>", unsafe_allow_html=True)
+        st.markdown(
+            '<div class="card" style="text-align:center">'
+            '<div class="hdr-logo" style="margin:0 auto .8rem">◆</div>'
+            '<div style="font-size:1.05rem;font-weight:650;color:var(--text)">'
+            'Authentication required</div>'
+            '<div class="kpi-sub" style="margin-top:.25rem">'
+            'Set by FBA_DASHBOARD_TOKEN in this environment.</div></div>',
+            unsafe_allow_html=True,
         )
-        return str(pid) in out.stdout
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
-
-
-def is_running() -> bool:
-    """Whether the tracked automation process is currently alive."""
-    pid = read_pid()
-    if pid is None:
-        return False
-    if _pid_alive(pid):
-        return True
-    clear_pid()
+        supplied = st.text_input("Access token", type="password",
+                                 label_visibility="collapsed",
+                                 placeholder="Access token")
+        if st.button("Unlock", type="primary", width="stretch"):
+            # Constant-time comparison: a plain == leaks the secret's length and
+            # prefix through response timing.
+            if hmac.compare_digest(supplied, expected):
+                st.session_state["_authenticated"] = True
+                st.rerun()
+            else:
+                st.error("Incorrect token.")
     return False
 
 
-def _wait_exit(pid: int, timeout: float) -> bool:
-    """Poll until *pid* exits or *timeout* seconds elapse."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not _pid_alive(pid):
-            return True
-        time.sleep(0.4)
-    return not _pid_alive(pid)
-
-
-def _kill_tree(pid: int) -> None:
-    """Force-terminate *pid* and all of its children (e.g. the Chromium tree)."""
-    if psutil is not None:
-        try:
-            parent = psutil.Process(pid)
-        except psutil.NoSuchProcess:
-            return
-        procs = parent.children(recursive=True) + [parent]
-        for proc in procs:
-            try:
-                proc.terminate()
-            except psutil.Error:
-                pass
-        _, alive = psutil.wait_procs(procs, timeout=5)
-        for proc in alive:
-            try:
-                proc.kill()
-            except psutil.Error:
-                pass
-        return
-    # Fallback: taskkill the whole tree on Windows.
-    if IS_WINDOWS:
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
-    else:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-
-
-def start_runner() -> Tuple[bool, str]:
-    """Launch ``main.py`` as a background process if not already running."""
-    if is_running():
-        return False, "Automation is already running."
-    config.LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    creationflags = CREATE_NEW_PROCESS_GROUP if IS_WINDOWS else 0
-    try:
-        proc = subprocess.Popen(
-            [sys.executable, str(MAIN_SCRIPT)],
-            cwd=str(config.BASE_DIR),
-            creationflags=creationflags,
-        )
-    except Exception as exc:  # pragma: no cover - launch failure
-        return False, f"Failed to start: {exc}"
-    PID_FILE.write_text(str(proc.pid), encoding="utf-8")
-    return True, f"Started automation (PID {proc.pid})."
-
-
-def stop_runner() -> Tuple[bool, str]:
-    """Stop the background process gracefully, then force-kill if needed."""
-    pid = read_pid()
-    if pid is None or not _pid_alive(pid):
-        clear_pid()
-        return False, "Automation is not running."
-
-    # Attempt a graceful shutdown first so main.py can close the browser cleanly.
-    try:
-        if IS_WINDOWS:
-            os.kill(pid, signal.CTRL_BREAK_EVENT)
-        else:
-            os.kill(pid, signal.SIGINT)
-    except Exception:
-        pass
-    _wait_exit(pid, timeout=12)
-
-    if _pid_alive(pid):
-        _kill_tree(pid)
-        _wait_exit(pid, timeout=5)
-
-    clear_pid()
-    return True, "Stopped automation."
-
-
 # ---------------------------------------------------------------------------
-# Data loading helpers
+# Chrome
 # ---------------------------------------------------------------------------
-def load_stats() -> dict:
-    """Return the contents of ``stats.json`` (empty dict if missing/invalid)."""
-    try:
-        return json.loads(config.STATS_JSON.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}
+def _platform_label(data) -> str:
+    """Name the platform(s) being monitored, for the header badge.
+
+    Shows the single platform when only one is configured, and a count when
+    targets span both - the operator needs to know at a glance that an
+    Instagram outage is in scope, not just a Messenger one.
+    """
+    counts = getattr(data, "platform_counts", {}) or {}
+    if not counts:
+        return "No targets"
+    if len(counts) == 1:
+        return next(iter(counts)).title()
+    return " · ".join(f"{n} {key}" for key, n in sorted(counts.items()))
 
 
-def load_csv(path: Path) -> pd.DataFrame:
-    """Return a CSV as a DataFrame, or an empty frame if missing/unreadable."""
-    try:
-        return pd.read_csv(path)
-    except (FileNotFoundError, pd.errors.EmptyDataError):
-        return pd.DataFrame()
-    except Exception:
-        return pd.DataFrame()
+def _handle_controls(actions: dict) -> None:
+    """Apply whichever global control was pressed."""
+    if actions["theme"]:
+        st.session_state["dark_mode"] = not st.session_state.get("dark_mode", True)
+        st.rerun()
+    if actions["refresh"]:
+        st.cache_data.clear()
+        st.session_state["last_sync"] = header_component.now_label()
+        st.rerun()
+    if actions["start"]:
+        ok, message = service.start_runner()
+        st.toast(message, icon="▶" if ok else "!")
+        time.sleep(1.0)
+        st.rerun()
+    if actions["stop"]:
+        ok, message = service.stop_runner()
+        st.toast(message, icon="■" if ok else "!")
+        time.sleep(1.0)
+        st.rerun()
 
 
-def tail(path: Path, lines: int = 200) -> str:
-    """Return the last *lines* lines of a text file (empty string if missing)."""
-    try:
-        content = path.read_text(encoding="utf-8", errors="replace")
-    except FileNotFoundError:
-        return ""
-    return "\n".join(content.splitlines()[-lines:])
+def _auto_refresh(running: bool) -> None:
+    """Optional polling refresh, controlled from the sidebar."""
+    with st.sidebar:
+        st.markdown("<div style='height:.5rem'></div>", unsafe_allow_html=True)
+        auto = st.toggle("Auto-refresh", value=running, key="auto_refresh")
+        if auto:
+            interval = st.select_slider(
+                "Every", options=[5, 10, 15, 30, 60], value=10, key="auto_interval",
+                format_func=lambda s: f"{s}s",
+            )
+            st.caption(f"Refreshing every {interval}s")
+    if st.session_state.get("auto_refresh"):
+        time.sleep(st.session_state.get("auto_interval", 10))
+        st.session_state["last_sync"] = header_component.now_label()
+        st.rerun()
 
 
-# ---------------------------------------------------------------------------
-# UI
-# ---------------------------------------------------------------------------
 def render() -> None:
-    """Render the full dashboard."""
-    st.set_page_config(page_title=config.APP_NAME, page_icon="💬", layout="wide")
-    st.title("💬 Facebook Messenger Automation")
-    st.caption(
-        "Local control panel. The automation runs as a background process on "
-        "this machine so the browser window, manual login and notifications work."
+    """Render the whole dashboard."""
+    st.set_page_config(
+        page_title="BotChecker · Helm",
+        page_icon="◆",
+        layout="wide",
+        initial_sidebar_state="expanded",
     )
 
-    running = is_running()
+    # Dark is the default: helm.vision is a dark product and this dashboard
+    # is meant to read as part of it, so dark is the intended appearance
+    # rather than an opt-in. theme.is_dark() owns that default.
+    dark = theme.is_dark()
+    theme.inject(dark)
 
-    # --- Status + controls ------------------------------------------------
-    status_col, start_col, stop_col = st.columns([3, 1, 1])
-    with status_col:
-        if running:
-            st.success(f"● RUNNING  (PID {read_pid()})")
-        else:
-            st.error("● STOPPED")
-    with start_col:
-        if st.button("▶ Start", type="primary", disabled=running, use_container_width=True):
-            ok, msg = start_runner()
-            (st.toast if hasattr(st, "toast") else st.write)(msg)
-            time.sleep(1.0)
-            st.rerun()
-    with stop_col:
-        if st.button("■ Stop", disabled=not running, use_container_width=True):
-            ok, msg = stop_runner()
-            (st.toast if hasattr(st, "toast") else st.write)(msg)
-            time.sleep(1.0)
-            st.rerun()
+    if not require_token():
+        return
 
-    if not running and read_pid() is None:
-        st.info(
-            "On the first start, a Chromium window opens for you to log into "
-            "Facebook manually. After that the session is reused automatically."
-        )
+    data = load()
+    active = sidebar_component.render(
+        active=st.session_state.get("active_page", "Dashboard"),
+        dark=dark, running=data.running, version=APP_VERSION,
+        active_pages=data.active_pages,
+    )
+    st.session_state["active_page"] = active
 
-    # --- Sidebar ----------------------------------------------------------
-    with st.sidebar:
-        st.header("View")
-        if st.button("🔄 Refresh now", use_container_width=True):
-            st.rerun()
-        auto = st.checkbox("Auto-refresh", value=running)
-        interval = st.slider("Interval (seconds)", 2, 30, 5)
-        st.divider()
-        st.header("Configuration")
-        st.write(
-            {
-                "SEND_INTERVAL (s)": config.SEND_INTERVAL,
-                "WAIT_REPLY (s)": config.WAIT_REPLY,
-                "HEADLESS": config.HEADLESS,
-                "RETRY_COUNT": config.RETRY_COUNT,
-                "TIMEOUT (ms)": config.TIMEOUT,
-            }
-        )
-        st.caption("Edit these in config.py, then restart the automation.")
+    view, subtitle = ROUTES.get(active, ROUTES["Dashboard"])
 
-    monitor_tab, data_tab, logs_tab = st.tabs(["📊 Monitor", "✏️ Data", "📜 Logs"])
+    header_component.render(
+        title=active,
+        subtitle=subtitle,
+        running=data.running,
+        connected=service.file_mtime(config.HISTORY_CSV) > 0 or data.active_pages > 0,
+        last_sync=st.session_state.get("last_sync") or header_component.now_label(),
+        uptime=data.uptime,
+        platform=_platform_label(data),
+    )
+    _handle_controls(header_component.controls(data.running))
 
-    # --- Monitor tab ------------------------------------------------------
-    with monitor_tab:
-        stats = load_stats()
-        cols = st.columns(6)
-        cols[0].metric("Cycles", stats.get("cycles", 0))
-        cols[1].metric("Sent", stats.get("sent", 0))
-        cols[2].metric("Replies", stats.get("replies", 0))
-        cols[3].metric("No reply", stats.get("no_reply", 0))
-        cols[4].metric("Skipped", stats.get("skipped", 0))
-        cols[5].metric("Errors", stats.get("errors", 0))
-        if stats.get("started_at"):
-            st.caption(
-                f"Started: {stats.get('started_at')}  |  "
-                f"Last update: {stats.get('last_updated', '-')}"
-            )
+    view.render(data)
+    _auto_refresh(data.running)
 
-        st.subheader("Replies received")
-        replies = load_csv(config.REPLIES_CSV)
-        if replies.empty:
-            st.write("No replies recorded yet.")
-        else:
-            st.dataframe(replies.iloc[::-1], use_container_width=True, hide_index=True)
 
-        st.subheader("History")
-        history = load_csv(config.HISTORY_CSV)
-        if history.empty:
-            st.write("No history yet.")
-        else:
-            st.dataframe(history.iloc[::-1], use_container_width=True, hide_index=True)
-
-    # --- Data tab ---------------------------------------------------------
-    with data_tab:
-        st.info("Changes take effect the next time you start the automation.")
-
-        st.subheader("Messages (data/messages.txt)")
-        st.caption(
-            "One message per line. Start a section with [Page Name] (matching "
-            "pages.csv) to give that page its own questions; lines under [default] "
-            "are used for any other page. Each page rotates through its own list, "
-            "sending a different message each cycle."
-        )
-        current_msg = ""
-        if config.MESSAGES_FILE.exists():
-            current_msg = config.MESSAGES_FILE.read_text(encoding="utf-8")
-        new_msg = st.text_area("Messages (one per line)", value=current_msg, height=160)
-        if st.button("💾 Save messages"):
-            config.MESSAGES_FILE.write_text(new_msg.strip() + "\n", encoding="utf-8")
-            st.success("Saved messages.txt")
-
-        st.subheader("Pages (data/pages.csv)")
-        pages_df = load_csv(config.PAGES_CSV)
-        if pages_df.empty:
-            pages_df = pd.DataFrame(columns=["PageName", "MessengerURL"])
-        edited = st.data_editor(
-            pages_df,
-            num_rows="dynamic",
-            use_container_width=True,
-            key="pages_editor",
-            column_config={
-                "PageName": st.column_config.TextColumn("PageName", required=True),
-                "MessengerURL": st.column_config.TextColumn("MessengerURL", required=True),
-            },
-        )
-        if st.button("💾 Save pages"):
-            cleaned = edited.dropna(how="all")
-            cleaned.to_csv(config.PAGES_CSV, index=False)
-            st.success(f"Saved pages.csv ({len(cleaned)} row(s))")
-
-    # --- Logs tab ---------------------------------------------------------
-    with logs_tab:
-        st.subheader("errors.log (last 200 lines)")
-        st.code(tail(config.ERROR_LOG) or "No errors logged.", language="text")
-
-    # --- Auto-refresh -----------------------------------------------------
-    if auto:
-        time.sleep(interval)
-        st.rerun()
+# ---------------------------------------------------------------------------
+# Backwards-compatible re-exports
+# ---------------------------------------------------------------------------
+# Process control and data access moved to service.py. These aliases keep older
+# imports (and the existing test-suite) working without a churn of call sites.
+read_pid = service.read_pid
+clear_pid = service.clear_pid
+is_running = service.is_running
+start_runner = service.start_runner
+stop_runner = service.stop_runner
+save_messages = service.save_messages
+save_pages = service.save_pages
+load_stats = service.load_stats
+tail = service.tail
+load_csv = service.read_csv
+psutil = service.psutil
+PID_FILE = service.PID_FILE
+MAIN_SCRIPT = service.MAIN_SCRIPT
+_read_record = service._read_record
+_write_record = service._write_record
+_is_tracked_runner = service._is_tracked_runner
+_pid_alive = service._pid_alive
 
 
 if __name__ == "__main__":

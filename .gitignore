@@ -62,16 +62,22 @@ logs/
 # ============================================
 # Runtime Data
 # ============================================
-data/*.db
-data/*.sqlite
-data/*.sqlite3
-data/*.json
-data/*.csv
-data/*.xlsx
-data/*.pdf
+# NOTE: these use a **/ prefix on purpose. A pattern containing a slash is
+# anchored to the directory holding this .gitignore (the repo root), so a bare
+# `data/*.json` would only match `<root>/data/` and would silently fail to
+# protect `facebook_automation/data/`. Verify any new rule with
+# `git check-ignore -v <path>` rather than assuming it matches.
+**/data/*.db
+**/data/*.sqlite
+**/data/*.sqlite3
+**/data/*.json
+**/data/*.csv
+**/data/*.xlsx
+**/data/*.pdf
 
-# Keep folder structure
-!data/.gitkeep
+# Keep folder structure and the tracked example/target lists.
+!**/data/.gitkeep
+!**/data/pages.example.csv
 
 # ============================================
 # Playwright
@@ -84,6 +90,19 @@ trace.zip
 session/
 storage_state.json
 auth.json
+
+# ============================================
+# Archives
+# ============================================
+# Zipping the working directory sweeps up session/ (live auth cookies, the
+# Chromium password store) and .venv/. Never commit or distribute one; build
+# a distributable with `python -m scripts.package` instead.
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+*.rar
 
 # Screenshots
 screenshots/

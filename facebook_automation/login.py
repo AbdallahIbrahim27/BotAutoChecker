@@ -6,16 +6,120 @@ a portable ``storage_state.json`` snapshot. On the very first run it opens the
 browser, lets the user log in by hand and waits until authentication succeeds.
 Subsequent runs detect the existing session and never prompt again unless it
 has expired.
+
+Only one process may use the Chromium profile at a time — ``main.py``,
+``diagnose.py`` and a dashboard-launched runner all point at the same directory,
+and concurrent access corrupts it, forcing a full re-login through 2FA. The
+profile is therefore guarded by a kernel advisory lock (:class:`ProfileLock`)
+rather than by a documented convention.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Optional
+import os
+from types import TracebackType
+from typing import Optional, Sequence, Type
 
 from playwright.async_api import BrowserContext, Page, Playwright
 
 import config
+import platforms
+
+
+class ProfileLocked(RuntimeError):
+    """Raised when another process already holds the browser profile."""
+
+
+class ProfileLock:
+    """Exclusive advisory lock over the Chromium profile directory.
+
+    Uses the platform's kernel-level file lock (``msvcrt`` on Windows,
+    ``fcntl`` elsewhere). The advantage over a PID file is that the OS releases
+    the lock automatically when the holding process exits for any reason, so a
+    crash cannot leave a stale lock that blocks every future run — there is no
+    staleness heuristic to get wrong.
+
+    Usable as a context manager::
+
+        with ProfileLock():
+            ...
+    """
+
+    def __init__(self, path=None) -> None:
+        self._path = path or config.PROFILE_LOCK_PATH
+        self._fd: Optional[int] = None
+
+    def acquire(self) -> None:
+        """Take the lock, or raise :class:`ProfileLocked` if another run holds it."""
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self._path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            self._lock_fd(fd)
+        except OSError as exc:
+            os.close(fd)
+            raise ProfileLocked(
+                "Another process is already using the browser profile at "
+                f"{config.USER_DATA_DIR}. Stop the running automation (or the "
+                "dashboard's runner, or diagnose.py) before starting this one."
+            ) from exc
+        os.truncate(fd, 0)
+        os.write(fd, str(os.getpid()).encode("ascii"))
+        self._fd = fd
+
+    def release(self) -> None:
+        """Release the lock if held. Safe to call more than once."""
+        if self._fd is None:
+            return
+        try:
+            self._unlock_fd(self._fd)
+        except OSError:  # pragma: no cover - lock already gone
+            pass
+        try:
+            os.close(self._fd)
+        except OSError:  # pragma: no cover
+            pass
+        self._fd = None
+
+    # -- platform specifics -------------------------------------------------
+    @staticmethod
+    def _lock_fd(fd: int) -> None:
+        """Take a non-blocking exclusive lock on *fd*, raising ``OSError`` if busy."""
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    @staticmethod
+    def _unlock_fd(fd: int) -> None:
+        """Release the lock held on *fd*."""
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_UN)
+
+    # -- context manager ----------------------------------------------------
+    def __enter__(self) -> "ProfileLock":
+        self.acquire()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: Optional[Type[BaseException]],
+        exc: Optional[BaseException],
+        tb: Optional[TracebackType],
+    ) -> None:
+        self.release()
 
 
 class SessionManager:
@@ -30,6 +134,10 @@ class SessionManager:
     def session_exists(self) -> bool:
         """Whether a previously saved storage-state snapshot is present."""
         return config.STORAGE_STATE_PATH.exists()
+
+    async def authenticated_platforms(self, context: BrowserContext) -> list:
+        """Which platforms the current context already holds a session for."""
+        return [p for p in platforms.ALL if await self._is_logged_in(context, p)]
 
     # -- launch -------------------------------------------------------------
     async def launch(self) -> BrowserContext:
@@ -63,65 +171,116 @@ class SessionManager:
         )
 
     # -- login --------------------------------------------------------------
-    async def ensure_login(self, context: BrowserContext) -> Page:
-        """Return an authenticated page, prompting for manual login if needed.
+    async def ensure_login(
+        self,
+        context: BrowserContext,
+        required: Optional[Sequence["platforms.Platform"]] = None,
+    ) -> Page:
+        """Return a page authenticated against every required platform.
 
-        If the persistent context already carries a valid session the user is
-        never prompted. Otherwise the browser is left open for manual login and
-        the method blocks until the authentication cookie appears, after which
-        the storage state is exported.
+        *required* is the set of platforms the loaded targets actually use, so a
+        Messenger-only configuration is never asked to log into Instagram. Each
+        platform is checked and, if needed, prompted for **in turn** — they are
+        separate products with separate credentials, and a single combined
+        prompt would leave the operator guessing which one the browser is
+        waiting on.
+
+        A platform that is already authenticated costs one navigation and no
+        interaction, so this stays cheap on every run after the first.
         """
         page = context.pages[0] if context.pages else await context.new_page()
-        await self._safe_goto(page, config.HOME_URL)
-
-        if await self._is_logged_in(context):
-            self._log.info("Existing Facebook session detected - no login needed.")
-            await self.save_storage_state(context)
-            return page
-
-        await self._prompt_manual_login(page, context)
+        for platform in (required or (platforms.DEFAULT,)):
+            await self._ensure_platform(page, context, platform)
         return page
 
-    async def _prompt_manual_login(self, page: Page, context: BrowserContext) -> None:
-        """Drive the interactive first-time login flow."""
-        await self._safe_goto(page, config.LOGIN_URL)
-        # These are deliberately ``print`` calls: they are primary instructions
-        # to the human operator, not diagnostic logging.
-        print("\n" + "=" * 60)
-        print(" FACEBOOK LOGIN REQUIRED")
-        print("=" * 60)
-        print(" A Chromium window is open. Please log in to Facebook there.")
-        print(" Complete any two-factor or checkpoint prompts as well.")
-        print(f" Waiting up to {config.LOGIN_WAIT_TIMEOUT} seconds for login...")
-        print("=" * 60 + "\n")
+    async def _ensure_platform(
+        self, page: Page, context: BrowserContext, platform: "platforms.Platform"
+    ) -> None:
+        """Authenticate one platform, prompting for manual login if needed."""
+        await self._safe_goto(page, platform.home_url)
 
-        await self._wait_for_login(context)
+        if await self._is_logged_in(context, platform):
+            self._log.info("Existing %s session detected - no login needed.",
+                           platform.label)
+            await self.save_storage_state(context)
+            return
+
+        await self._prompt_manual_login(page, context, platform)
+
+    async def _prompt_manual_login(
+        self, page: Page, context: BrowserContext, platform: "platforms.Platform"
+    ) -> None:
+        """Drive the interactive first-time login flow for one platform."""
+        await self._safe_goto(page, platform.login_url)
+        minutes = config.LOGIN_WAIT_TIMEOUT // 60
+        # These are deliberately ``print`` calls: they are primary instructions
+        # to the human operator, not diagnostic logging. They are mirrored to the
+        # log so they are still visible when the runner is started headlessly by
+        # the dashboard, where stdout is not attached to a console.
+        banner = [
+            "=" * 60,
+            f" {platform.label.upper()} LOGIN REQUIRED",
+            "=" * 60,
+            f" A Chromium window is open. Please log in to {platform.label} there.",
+            " Complete any two-factor or checkpoint prompts as well.",
+            f" Waiting up to {config.LOGIN_WAIT_TIMEOUT} seconds ({minutes} min) for login...",
+            "=" * 60,
+        ]
+        print("\n" + "\n".join(banner) + "\n")
+        self._log.warning("Manual %s login required; waiting up to %d seconds.",
+                          platform.label, config.LOGIN_WAIT_TIMEOUT)
+
+        await self._wait_for_login(context, platform)
 
         await self.save_storage_state(context)
-        print("\nLogin successful. Session saved - future runs will reuse it.\n")
-        self._log.info("Manual login completed and session persisted.")
+        print(f"\n{platform.label} login successful. "
+              "Session saved - future runs will reuse it.\n")
+        self._log.info("Manual %s login completed and session persisted.",
+                       platform.label)
 
-    async def _wait_for_login(self, context: BrowserContext) -> None:
-        """Poll until the auth cookie appears or the timeout elapses."""
+    async def _wait_for_login(
+        self, context: BrowserContext, platform: "platforms.Platform"
+    ) -> None:
+        """Poll until *platform*'s auth cookie appears or the timeout elapses."""
         waited = 0
         interval = 2
         while waited < config.LOGIN_WAIT_TIMEOUT:
-            if await self._is_logged_in(context):
+            if await self._is_logged_in(context, platform):
                 return
             await asyncio.sleep(interval)
             waited += interval
         raise TimeoutError(
-            "Timed out waiting for manual Facebook login. "
+            f"Timed out waiting for manual {platform.label} login. "
             "Please run the program again and complete the login."
         )
 
-    async def _is_logged_in(self, context: BrowserContext) -> bool:
-        """Return ``True`` when the Facebook authentication cookie is present."""
+    async def _is_logged_in(
+        self,
+        context: BrowserContext,
+        platform: Optional["platforms.Platform"] = None,
+    ) -> bool:
+        """Whether *platform*'s authentication cookie is present.
+
+        Both the name **and** the cookie's domain are checked. Matching on name
+        alone would be wrong in a browser holding several sessions at once: a
+        cookie called ``sessionid`` is set by any number of sites, and treating
+        one of those as proof of an Instagram login would let the run proceed
+        unauthenticated and fail later as a confusing "composer not found".
+        """
+        platform = platform or platforms.DEFAULT
         try:
             cookies = await context.cookies()
         except Exception:  # pragma: no cover - context may be mid-navigation
             return False
-        return any(cookie.get("name") == config.AUTH_COOKIE for cookie in cookies)
+        for cookie in cookies:
+            if cookie.get("name") != platform.auth_cookie:
+                continue
+            domain = (cookie.get("domain") or "").lstrip(".").lower()
+            if domain == platform.cookie_domain or domain.endswith(
+                "." + platform.cookie_domain
+            ):
+                return True
+        return False
 
     # -- persistence --------------------------------------------------------
     async def save_storage_state(self, context: BrowserContext) -> None:

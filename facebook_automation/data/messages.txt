@@ -30,18 +30,58 @@ Do you accept medical insurance?
 كم سعر الكشف، وهل يوجد فرع قريب مني؟
 عايز أحجز موعد، إزاي أقدر أعمل ده؟
 
-[Menatours Page]
-Hello, what travel packages do you currently offer?
-Do you arrange flight tickets and hotel bookings?
-How much is a trip to Hurghada or Sharm El Sheikh?
-Do you handle visas and airport meet-and-greet services?
-عايز أعرف عروض الرحلات المتاحة وأسعارها
-What documents do I need to book a tour with you?
-
-[Dar El Tarbiah Page]
-Hello, tell me about your school and the curricula you offer
+[Dar El Tarbiah - American Section Page]
+Hello, tell me about the American section and the diploma you offer
 What are the tuition fees for the next academic year?
 How can I register my child, and what documents are required?
-What grades and stages do you accept?
+Do you prepare students for the SAT and ACT?
 ما هي مواعيد التقديم للعام الدراسي الجديد؟
 هل يوجد باص مدرسي وأنشطة بعد اليوم الدراسي؟
+
+[Dar El Tarbiah - IG Section Page]
+Hello, tell me about the IGCSE section and the subjects available
+What are the tuition fees for the IG section this year?
+How many subjects do students take, and when are the exams?
+How can I register my child, and what documents are required?
+ما هي شروط القبول في القسم البريطاني؟
+هل يوجد باص مدرسي وأنشطة بعد اليوم الدراسي؟
+
+[JRNY Page]
+Hello, tell me about what you offer
+What are your prices and packages?
+How can I book or place an order?
+Do you have any current offers or discounts?
+عايز أعرف الخدمات اللي بتقدموها والأسعار
+What are your working hours and how can I reach you?
+
+[Care Clinics DEMO Page]
+Hello, what medical services and specialties do you offer?
+How can I book an appointment with a doctor?
+What are your clinic working hours?
+Do you accept medical insurance?
+كم سعر الكشف، وهل يوجد فرع قريب مني؟
+عايز أحجز موعد، إزاي أقدر أعمل ده؟
+
+[SWVL DEMO Page]
+Hello, how does the booking work and which routes do you cover?
+How much is a ride, and how do I pay?
+Do you have a bus from Nasr City to New Cairo?
+What are the pickup times and stations?
+عايز أعرف خطوط الأتوبيس المتاحة والأسعار
+Can I cancel or reschedule a booked ride?
+
+[Freelance Yard DEMO Page]
+Hello, tell me about your services and how the platform works
+How do I hire a freelancer for my project?
+What are your prices and commission rates?
+How do I sign up as a freelancer?
+عايز أعرف إزاي أبدأ وأنشر مشروع
+How are payments handled and secured?
+
+[Sharks Tank Page]
+Hello, tell me about your services
+What are your prices and packages?
+How can I book or place an order?
+Do you have any current offers?
+عايز أعرف الخدمات اللي بتقدموها والأسعار
+What are your working hours and how can I reach you?

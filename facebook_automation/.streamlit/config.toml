@@ -1,7 +1,42 @@
 # Settings for the local Streamlit dashboard (`streamlit run dashboard.py`).
 # Applies to streamlit commands run from this folder.
 
+[server]
+# Bind to the loopback interface only. The dashboard can start/stop the runner
+# and rewrite the list of URLs an authenticated browser visits, so it must not
+# be reachable from the network. Set FBA_DASHBOARD_TOKEN as well if you ever
+# need to expose it (e.g. through an SSH tunnel).
+address = "127.0.0.1"
+
+# Don't auto-open a browser tab; print the URL instead.
+headless = true
+
 [browser]
 # Skip Streamlit's anonymous telemetry — also avoids a network call at startup,
 # which makes the dashboard come up a little faster.
 gatherUsageStats = false
+
+[theme]
+# Streamlit's *own* base theme, kept in step with ui/colors.py.
+#
+# This is not decoration — it is what stops a whole class of styling fights.
+# Streamlit paints its internal widgets (slider tracks, toggle fills, checkbox
+# ticks, focus rings, spinners, the "Running" indicator) from these values via
+# emotion-generated class names that change between releases. Overriding those
+# from our stylesheet is whack-a-mole: it works until the next upgrade renames
+# the class. Declaring the values here makes Streamlit render them in the Helm
+# palette natively, and leaves ui/theme.py responsible only for our own
+# components.
+#
+# base="dark" also fixes the root cause of secondary buttons rendering on a
+# white base: Streamlit's light default was the thing underneath them.
+#
+# Values are the measured Helm tokens — see ui/colors.py for provenance.
+# Keep these in sync with HELM["ink"], HELM["surface_1"], the lime accent and
+# HELM["text"]; there is no import mechanism from Python into this file.
+base = "dark"
+primaryColor = "#C8FF00"              # HELM lime — the brand accent
+backgroundColor = "#0A0D13"           # HELM ink — the page ground
+secondaryBackgroundColor = "#10141C"  # HELM surface_1 — inputs, sidebar, table
+textColor = "#F0F2F5"                 # HELM text
+font = "sans-serif"
