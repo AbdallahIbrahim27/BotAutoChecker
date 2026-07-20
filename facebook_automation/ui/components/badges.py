@@ -11,21 +11,32 @@ from html import escape
 from ui.analytics import (HEALTH_DEGRADED, HEALTH_DOWN, HEALTH_HEALTHY,
                           HEALTH_UNKNOWN)
 
-# status key -> (label, tone, icon, pulsing)
+# status key -> (label, tone, pulsing)
+#
+# Every status the product can show is enumerated here exactly once. The point
+# is that a concept cannot drift between screens: "Stopped" is danger-toned
+# everywhere or nowhere. `pulsing` is reserved for genuinely live states — it is
+# the only animation on an idle page, so spending it on anything static would
+# cost it its meaning.
 _STATUS = {
-    "connected":    ("Connected", "success", "", False),
-    "disconnected": ("Disconnected", "danger", "", False),
-    "monitoring":   ("Monitoring", "success", "", True),
-    "stopped":      ("Stopped", "danger", "", False),
-    "sending":      ("Sending", "primary", "", True),
-    "reply":        ("Reply received", "success", "", False),
-    "waiting":      ("Waiting", "warning", "", False),
-    "no_reply":     ("No reply", "warning", "", False),
-    "error":        ("Error", "danger", "", False),
-    "skipped":      ("Skipped", "neutral", "", False),
-    "idle":         ("Idle", "neutral", "", False),
-    "inactive":     ("Inactive", "neutral", "", False),
-    "archived":     ("Archived", "neutral", "", False),
+    # connection / lifecycle
+    "connected":    ("Connected", "success", False),
+    "disconnected": ("Disconnected", "danger", False),
+    "monitoring":   ("Monitoring", "success", True),
+    "stopped":      ("Stopped", "danger", False),
+    "idle":         ("Idle", "neutral", False),
+    "inactive":     ("Inactive", "neutral", False),
+    # in-flight
+    "sending":      ("Sending", "secondary", True),
+    "waiting":      ("Waiting", "warning", True),
+    # outcomes
+    "reply":        ("Reply received", "success", False),
+    "success":      ("Success", "success", False),
+    "no_reply":     ("No reply", "warning", False),
+    "failed":       ("Failed", "danger", False),
+    "error":        ("Error", "danger", False),
+    "skipped":      ("Skipped", "neutral", False),
+    "archived":     ("Archived", "neutral", False),
 }
 
 _HEALTH_TONE = {
@@ -37,13 +48,20 @@ _HEALTH_TONE = {
 
 
 def badge(status: str, label: str | None = None) -> str:
-    """Return badge markup for a known *status* key."""
-    text, tone, _icon, pulsing = _STATUS.get(
-        status, (status.replace("_", " ").title(), "neutral", "", False)
+    """Return badge markup for a known *status* key.
+
+    An unknown status degrades to a neutral badge with a title-cased label
+    rather than raising — a status we forgot to enumerate should look plain,
+    not take the page down.
+    """
+    text, tone, pulsing = _STATUS.get(
+        status, (status.replace("_", " ").title(), "neutral", False)
     )
     dot_class = "dot dot-live" if pulsing else "dot"
+    # role="status" so a screen reader announces state changes (a page going
+    # down, monitoring starting) without the user having to hunt for them.
     return (
-        f'<span class="badge badge-{tone}">'
+        f'<span class="badge badge-{tone}" role="status">'
         f'<span class="{dot_class}"></span>{escape(label or text)}</span>'
     )
 

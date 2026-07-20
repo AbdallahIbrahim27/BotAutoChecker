@@ -6,6 +6,15 @@ dashboard as assembled rather than designed.
 
 Plotly cannot read the page's CSS custom properties (it renders to its own
 canvas), so colours come from :func:`ui.theme.chart_colors` explicitly.
+
+**On the series colours.** The brand accent ``#C8FF00`` is deliberately *not*
+the default series colour. It is the loudest thing in the palette and works on
+helm.vision precisely because it covers so little of the page; a bar chart
+painted in it would drown the numbers it exists to communicate. So volume —
+the thing there is always most of — is carried by the calmer violet, and lime
+is reserved for the *outcome* the product cares about: a reply arrived. That
+gives every chart the same reading order at a glance: violet is what we did,
+lime is what came back.
 """
 from __future__ import annotations
 
@@ -16,7 +25,31 @@ import plotly.graph_objects as go
 
 from ui import theme
 from ui.analytics import PageStats
+from ui.colors import DANGER, HELM
 from ui.theme import PALETTE
+
+# Semantic series roles, so a chart asks for meaning rather than a colour.
+SERIES_SENT = HELM["violet"]      # outbound volume — what we did
+SERIES_REPLY = HELM["lime"]       # replies — what came back (the brand accent)
+
+# Large fills use the dimmed lime. At full strength a single dominant wedge
+# covers a third of the card and turns the page acid green — exactly the
+# failure the palette rule in ui/colors.py warns about. Full-strength lime is
+# kept for marks that stay small: markers, thin lines, dots, badges.
+FILL_REPLY = HELM["lime_dim"]
+SERIES_RATE = HELM["orange"]      # derived rate lines
+SERIES_IDLE = HELM["text_faint"]  # skipped / not-applicable
+SERIES_FAIL = DANGER["base"]      # errors
+
+# Health thresholds, shared by every per-page chart so a page is the same
+# colour on all of them.
+_GOOD, _OK = 70.0, 35.0
+
+
+def health_colour(rate: float) -> str:
+    """Bar/marker colour for a reply rate, on the shared thresholds."""
+    return FILL_REPLY if rate >= _GOOD else SERIES_RATE if rate >= _OK else SERIES_FAIL
+
 
 _HOVER = "%{y}"
 
@@ -68,7 +101,7 @@ def messages_per_page(pages: list[PageStats], height: int = 320) -> go.Figure:
     active = sorted(active, key=lambda p: p.sends, reverse=True)
     fig = go.Figure(go.Bar(
         x=[p.name for p in active], y=[p.sends for p in active],
-        marker=dict(color=PALETTE["primary"]["500"],
+        marker=dict(color=SERIES_SENT,
                     line=dict(width=0), cornerradius=6),
         hovertemplate="<b>%{x}</b><br>%{y} sent<extra></extra>",
     ))
@@ -82,12 +115,7 @@ def reply_rate_per_page(pages: list[PageStats], height: int = 320) -> go.Figure:
     if not active:
         return _no_data(height)
     active = sorted(active, key=lambda p: p.reply_rate, reverse=True)
-    colours = [
-        PALETTE["success"]["500"] if p.reply_rate >= 70 else
-        PALETTE["warning"]["500"] if p.reply_rate >= 35 else
-        PALETTE["danger"]["500"]
-        for p in active
-    ]
+    colours = [health_colour(p.reply_rate) for p in active]
     fig = go.Figure(go.Bar(
         x=[p.name for p in active], y=[p.reply_rate for p in active],
         marker=dict(color=colours, line=dict(width=0), cornerradius=6),
@@ -107,7 +135,7 @@ def top_pages(pages: list[PageStats], limit: int = 8,
     top = sorted(active, key=lambda p: p.replies)[-limit:]
     fig = go.Figure(go.Bar(
         y=[p.name for p in top], x=[p.replies for p in top], orientation="h",
-        marker=dict(color=PALETTE["success"]["500"], line=dict(width=0),
+        marker=dict(color=FILL_REPLY, line=dict(width=0),
                     cornerradius=6),
         hovertemplate="<b>%{y}</b><br>%{x} replies<extra></extra>",
     ))
@@ -131,7 +159,26 @@ def _line(daily: pd.DataFrame, column: str, colour: str, label: str,
         if colour.startswith("rgb") else _hex_alpha(colour, 0.10),
         hovertemplate=f"<b>%{{x}}</b><br>%{{y}} {label.lower()}<extra></extra>",
     ))
+    _date_axis(fig, daily)
     return _style(fig, height)
+
+
+def _date_axis(fig: go.Figure, daily: pd.DataFrame) -> None:
+    """Force day-granular ticks on a date axis.
+
+    With a single day of history Plotly autoscales the range to zero width and
+    falls back to microsecond ticks, so the axis reads
+    "23:59:59.9995 / 00:00:00 / 00:00:00.0005" — which looks like a rendering
+    fault rather than one day of data. Pinning the tick format, and widening a
+    degenerate range to a full day, keeps the axis legible from the first cycle.
+    """
+    fig.update_xaxes(type="date", tickformat="%d %b", hoverformat="%d %b %Y")
+    if daily is not None and not daily.empty and len(daily) == 1:
+        day = pd.Timestamp(daily["Date"].iloc[0])
+        fig.update_xaxes(
+            range=[day - pd.Timedelta(hours=12), day + pd.Timedelta(hours=12)],
+            tickvals=[day],
+        )
 
 
 def _hex_alpha(hex_colour: str, alpha: float) -> str:
@@ -143,12 +190,12 @@ def _hex_alpha(hex_colour: str, alpha: float) -> str:
 
 def messages_over_time(daily: pd.DataFrame, height: int = 280) -> go.Figure:
     """Line: messages sent per day."""
-    return _line(daily, "Sent", PALETTE["primary"]["500"], "Sent", height)
+    return _line(daily, "Sent", SERIES_SENT, "Sent", height)
 
 
 def replies_over_time(daily: pd.DataFrame, height: int = 280) -> go.Figure:
     """Line: replies received per day."""
-    return _line(daily, "Replies", PALETTE["success"]["500"], "Replies", height)
+    return _line(daily, "Replies", SERIES_REPLY, "Replies", height)
 
 
 def daily_monitoring(daily: pd.DataFrame, height: int = 300) -> go.Figure:
@@ -159,27 +206,28 @@ def daily_monitoring(daily: pd.DataFrame, height: int = 300) -> go.Figure:
     fig = go.Figure()
     fig.add_trace(go.Scatter(
         x=daily["Date"], y=daily["Sent"], name="Sent", mode="lines+markers",
-        line=dict(color=PALETTE["primary"]["500"], width=2.5, shape="spline",
+        line=dict(color=SERIES_SENT, width=2.5, shape="spline",
                   smoothing=0.5),
         marker=dict(size=5), fill="tozeroy",
-        fillcolor=_hex_alpha(PALETTE["primary"]["500"], 0.08),
+        fillcolor=_hex_alpha(SERIES_SENT, 0.08),
     ))
     fig.add_trace(go.Scatter(
         x=daily["Date"], y=daily["Replies"], name="Replies", mode="lines+markers",
-        line=dict(color=PALETTE["success"]["500"], width=2.5, shape="spline",
+        line=dict(color=SERIES_REPLY, width=2.5, shape="spline",
                   smoothing=0.5),
         marker=dict(size=5), fill="tozeroy",
-        fillcolor=_hex_alpha(PALETTE["success"]["500"], 0.10),
+        fillcolor=_hex_alpha(SERIES_REPLY, 0.10),
     ))
     fig.add_trace(go.Scatter(
         x=daily["Date"], y=daily["ReplyRate"], name="Reply rate", yaxis="y2",
-        mode="lines", line=dict(color=PALETTE["warning"]["500"], width=1.8,
+        mode="lines", line=dict(color=SERIES_RATE, width=1.8,
                                 dash="dot"),
     ))
     fig.update_layout(
         yaxis2=dict(overlaying="y", side="right", range=[0, 100], ticksuffix="%",
                     showgrid=False, tickfont=dict(size=11, color=c["muted"])),
     )
+    _date_axis(fig, daily)
     return _style(fig, height, legend=True, margin=dict(l=8, r=8, t=34, b=8))
 
 
@@ -190,10 +238,10 @@ def reply_breakdown(replies: int, no_replies: int, skipped: int = 0,
                     errors: int = 0, height: int = 300) -> go.Figure:
     """Donut: reply vs no-reply vs skipped vs error."""
     pairs = [
-        ("Replied", replies, PALETTE["success"]["500"]),
-        ("No reply", no_replies, PALETTE["warning"]["500"]),
-        ("Skipped", skipped, PALETTE["neutral"]["400"]),
-        ("Errors", errors, PALETTE["danger"]["500"]),
+        ("Replied", replies, FILL_REPLY),
+        ("No reply", no_replies, SERIES_RATE),
+        ("Skipped", skipped, SERIES_IDLE),
+        ("Errors", errors, SERIES_FAIL),
     ]
     pairs = [p for p in pairs if p[1] > 0]
     if not pairs:
@@ -225,9 +273,7 @@ def reply_breakdown(replies: int, no_replies: int, skipped: int = 0,
 def success_gauge(rate: float, height: int = 280) -> go.Figure:
     """Gauge: overall reply-rate health."""
     c = theme.chart_colors()
-    colour = (PALETTE["success"]["500"] if rate >= 70 else
-              PALETTE["warning"]["500"] if rate >= 35 else
-              PALETTE["danger"]["500"])
+    colour = health_colour(rate)
     fig = go.Figure(go.Indicator(
         mode="gauge+number",
         value=rate,
@@ -240,9 +286,9 @@ def success_gauge(rate: float, height: int = 280) -> go.Figure:
             bgcolor="rgba(0,0,0,0)",
             borderwidth=0,
             steps=[
-                dict(range=[0, 35], color=_hex_alpha(PALETTE["danger"]["500"], 0.10)),
-                dict(range=[35, 70], color=_hex_alpha(PALETTE["warning"]["500"], 0.10)),
-                dict(range=[70, 100], color=_hex_alpha(PALETTE["success"]["500"], 0.10)),
+                dict(range=[0, 35], color=_hex_alpha(SERIES_FAIL, 0.10)),
+                dict(range=[35, 70], color=_hex_alpha(SERIES_RATE, 0.10)),
+                dict(range=[70, 100], color=_hex_alpha(SERIES_REPLY, 0.10)),
             ],
             threshold=dict(line=dict(color=c["muted"], width=2), thickness=0.8,
                            value=70),
@@ -265,9 +311,13 @@ def hourly_heatmap(grid: pd.DataFrame, height: int = 300) -> go.Figure:
         z=grid.to_numpy(),
         x=[f"{h:02d}" for h in grid.columns],
         y=list(grid.index),
-        colorscale=[[0, _hex_alpha(PALETTE["primary"]["500"], 0.05)],
-                    [0.5, _hex_alpha(PALETTE["primary"]["500"], 0.45)],
-                    [1, PALETTE["primary"]["600"]]],
+        # Violet -> lime ramp. A single-hue fade to the accent means the
+        # busiest cells land on the brand colour, so the eye is drawn to peak
+        # activity without a second hue entering the palette.
+        colorscale=[[0.0, _hex_alpha(SERIES_SENT, 0.06)],
+                    [0.45, _hex_alpha(SERIES_SENT, 0.55)],
+                    [0.80, _hex_alpha(SERIES_REPLY, 0.65)],
+                    [1.0, SERIES_REPLY]],
         showscale=False,
         xgap=2, ygap=2,
         hovertemplate="<b>%{y} %{x}:00</b><br>%{z} sent<extra></extra>",
@@ -286,9 +336,71 @@ def response_distribution(samples: pd.Series, height: int = 280) -> go.Figure:
         return _no_data(height)
     fig = go.Figure(go.Histogram(
         x=samples, nbinsx=min(24, max(6, len(samples) // 3)),
-        marker=dict(color=PALETTE["primary"]["500"], line=dict(width=0)),
+        marker=dict(color=SERIES_SENT, line=dict(width=0)),
         hovertemplate="%{y} replies in %{x}s<extra></extra>",
     ))
     fig.update_layout(hovermode="closest", bargap=0.06)
     fig.update_xaxes(ticksuffix="s")
     return _style(fig, height)
+
+
+# ---------------------------------------------------------------------------
+# 11 — recent activity timeline
+# ---------------------------------------------------------------------------
+# Outcome -> (colour, legend label). Ordered so the legend reads best-to-worst.
+_OUTCOME_STYLE = {
+    "Reply":    (SERIES_REPLY, "Replied"),
+    "No reply": (SERIES_RATE,  "No reply"),
+    "Skipped":  (SERIES_IDLE,  "Skipped"),
+    "Error":    (SERIES_FAIL,  "Error"),
+}
+
+
+def activity_timeline(history: pd.DataFrame, limit: int = 220,
+                      height: int = 340) -> go.Figure:
+    """Scatter: every recent attempt, page against time, coloured by outcome.
+
+    The other charts aggregate — they answer "how much" and "how often". This
+    one deliberately does not, because the failure this tool exists to catch is
+    a *pattern*: one page's row going amber while its neighbours stay lime, or
+    every page failing inside the same ten minutes. A daily total averages
+    exactly that signal away. Plotting each attempt as a point on its page's
+    own row makes an outage visible as a shape rather than a number.
+    """
+    if history is None or history.empty:
+        return _no_data(height)
+
+    recent = history.sort_values("Timestamp").tail(limit)
+    if recent.empty:
+        return _no_data(height)
+
+    # Order rows worst-first so the pages needing attention sit at the top,
+    # matching how every table and card list in the app is sorted.
+    order = (recent.groupby("Page")["IsReply"].mean().sort_values().index.tolist())
+
+    fig = go.Figure()
+    for outcome, (colour, label) in _OUTCOME_STYLE.items():
+        subset = recent[recent["Outcome"] == outcome]
+        if subset.empty:
+            continue
+        fig.add_trace(go.Scatter(
+            x=subset["Timestamp"], y=subset["Page"],
+            mode="markers", name=label,
+            marker=dict(size=9, color=colour, symbol="circle",
+                        line=dict(width=1.5,
+                                  color=theme.chart_colors()["surface"])),
+            customdata=subset["ExecutionTime"],
+            hovertemplate=("<b>%{y}</b><br>" + label
+                           + "<br>%{x|%d %b %H:%M:%S}"
+                           + "<br>%{customdata:.1f}s<extra></extra>"),
+        ))
+
+    if not fig.data:
+        return _no_data(height)
+
+    fig.update_layout(hovermode="closest")
+    fig.update_yaxes(categoryorder="array", categoryarray=order,
+                     showgrid=True, automargin=True)
+    fig.update_xaxes(showgrid=False)
+    return _style(fig, height, legend=True,
+                  margin=dict(l=8, r=8, t=34, b=8))

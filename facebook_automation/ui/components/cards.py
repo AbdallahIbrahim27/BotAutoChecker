@@ -9,27 +9,44 @@ import streamlit as st
 
 from ui.analytics import (HEALTH_DEGRADED, HEALTH_DOWN, HEALTH_HEALTHY,
                           PageStats, format_duration, relative_time)
+from ui import icons
 from ui.components.badges import health_badge
 
-# tone -> (text colour var, tint background)
+# tone -> (text colour var, tint background). Both sides come from the same
+# semantic token, so a tone can never be half-updated.
 _TONES = {
-    "primary": ("var(--primary-600)", "var(--primary-50)"),
-    "success": ("var(--success-600)", "var(--success-50)"),
-    "warning": ("var(--warning-600)", "var(--warning-50)"),
-    "danger":  ("var(--danger-600)",  "var(--danger-50)"),
-    "neutral": ("var(--text-muted)",  "var(--surface-hover)"),
+    "primary":   ("var(--primary)",   "var(--primary-tint)"),
+    "secondary": ("var(--secondary)", "var(--secondary-tint)"),
+    "success":   ("var(--success)",   "var(--success-tint)"),
+    "warning":   ("var(--warning)",   "var(--warning-tint)"),
+    "danger":    ("var(--danger)",    "var(--danger-tint)"),
+    "info":      ("var(--info)",      "var(--info-tint)"),
+    "neutral":   ("var(--text-muted)","var(--neutral-tint)"),
 }
 
 _HEALTH_BAR = {
-    HEALTH_HEALTHY: "var(--success-500)",
-    HEALTH_DEGRADED: "var(--warning-500)",
-    HEALTH_DOWN: "var(--danger-500)",
+    HEALTH_HEALTHY: "var(--success)",
+    HEALTH_DEGRADED: "var(--warning)",
+    HEALTH_DOWN: "var(--danger)",
 }
 
 # Distinguishes "this metric has no trend concept" (omit the pill entirely) from
 # "this metric has a trend but no baseline to compare against" (show "no prior
 # data"). Collapsing the two put a meaningless pill on every static card.
 NO_TREND = object()
+
+
+def _icon(name: str, size: int = 16) -> str:
+    """Resolve an icon name to inline SVG, passing through anything else.
+
+    Callers used to pass a Unicode glyph directly. Those render from whatever
+    font happens to carry them, so they shifted weight and baseline between
+    platforms and several were simply missing on Windows. Names now resolve to
+    a real SVG; an unrecognised value is still emitted verbatim so no caller
+    breaks mid-migration.
+    """
+    svg = icons.get(name, size=size)
+    return svg or escape(name)
 
 
 def section(title: str, subtitle: str = "") -> None:
@@ -74,11 +91,12 @@ def kpi(
     colour, tint = _TONES.get(tone, _TONES["primary"])
     foot = "" if delta is NO_TREND else _trend_html(delta, invert_trend)
     sub = f'<span class="kpi-sub">{escape(subtitle)}</span>' if subtitle else ""
+    glyph = _icon(icon)
     st.markdown(
         f"""<div class="card">
   <div class="kpi-top">
     <span class="kpi-label">{escape(label)}</span>
-    <span class="kpi-ico" style="background:{tint};color:{colour}">{icon}</span>
+    <span class="kpi-ico" style="background:{tint};color:{colour}">{glyph}</span>
   </div>
   <div class="kpi-value">{escape(value)}</div>
   <div class="kpi-foot">{foot}{sub}</div>
@@ -186,12 +204,12 @@ def chart_card(title: str, subtitle: str, figure) -> None:
         st.plotly_chart(figure, width="stretch", config={"displayModeBar": False})
 
 
-def empty_state(title: str, subtitle: str = "", icon: str = "○") -> None:
+def empty_state(title: str, subtitle: str = "", icon: str = "info") -> None:
     """Render a styled empty state instead of a blank area."""
     sub = f'<div class="empty-s">{escape(subtitle)}</div>' if subtitle else ""
     st.markdown(
         f"""<div class="empty">
-  <div class="empty-ico">{icon}</div>
+  <div class="empty-ico">{_icon(icon, 22)}</div>
   <div class="empty-t">{escape(title)}</div>
   {sub}
 </div>""",
@@ -213,7 +231,7 @@ def info_card(title: str, body: str, icon: str = "i", tone: str = "primary") -> 
     colour, tint = _TONES.get(tone, _TONES["primary"])
     st.markdown(
         f"""<div class="card" style="display:flex;gap:.85rem;align-items:flex-start">
-  <span class="kpi-ico" style="background:{tint};color:{colour}">{icon}</span>
+  <span class="kpi-ico" style="background:{tint};color:{colour}">{_icon(icon)}</span>
   <div style="min-width:0">
     <div style="font-size:.88rem;font-weight:620;color:var(--text);
                 margin-bottom:.2rem">{escape(title)}</div>

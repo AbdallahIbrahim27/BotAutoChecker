@@ -51,13 +51,13 @@ def confirm_panel(
         return None
 
     extra = (
-        f'<div style="margin-top:.6rem;font-size:.8rem;color:var(--warning-600)">'
+        f'<div style="margin-top:.6rem;font-size:.8rem;color:var(--warning)">'
         f'{warning}</div>' if warning else ""
     )
     st.markdown(
-        f"""<div class="card" style="border-color:var(--danger-300);
-     background:var(--danger-50)">
-  <div style="font-size:.92rem;font-weight:650;color:var(--danger-600);
+        f"""<div class="card" style="border-color:var(--danger-ring);
+     background:var(--danger-tint)">
+  <div style="font-size:.92rem;font-weight:650;color:var(--danger);
               margin-bottom:.35rem">{question}</div>
   <div style="font-size:.83rem;color:var(--text-muted);line-height:1.6">{detail}</div>
   {extra}

@@ -79,7 +79,7 @@ def paginate(frame: pd.DataFrame, size: int, key: str) -> pd.DataFrame:
     if pages > 1:
         prev_col, label_col, next_col = st.columns([1, 3, 1], gap="small")
         with prev_col:
-            if st.button("‹ Prev", key=f"{key}_prev", disabled=current <= 1,
+            if st.button("Prev", key=f"{key}_prev", disabled=current <= 1,
                          width="stretch"):
                 st.session_state[state_key] = current - 1
                 st.rerun()
@@ -93,7 +93,7 @@ def paginate(frame: pd.DataFrame, size: int, key: str) -> pd.DataFrame:
                 unsafe_allow_html=True,
             )
         with next_col:
-            if st.button("Next ›", key=f"{key}_next", disabled=current >= pages,
+            if st.button("Next", key=f"{key}_next", disabled=current >= pages,
                          width="stretch"):
                 st.session_state[state_key] = current + 1
                 st.rerun()
@@ -114,7 +114,7 @@ def history_table(history: pd.DataFrame, key: str = "hist") -> None:
         empty_state(
             "No messages have been sent yet",
             "Start the automation from the header to begin monitoring your pages.",
-            "✉",
+            "sent",
         )
         return
 
@@ -124,7 +124,7 @@ def history_table(history: pd.DataFrame, key: str = "hist") -> None:
                              {"Outcome": "Outcome"})
 
     if filtered.empty:
-        empty_state("No matching rows", "Try a different search term or filter.", "⌕")
+        empty_state("No matching rows", "Try a different search term or filter.", "search")
         return
 
     page = paginate(filtered, size, key)
@@ -150,7 +150,7 @@ def replies_table(replies: pd.DataFrame, key: str = "rep") -> None:
         empty_state(
             "No replies have been received",
             "Once a page answers one of your messages it will appear here.",
-            "◔",
+            "inbox",
         )
         return
 
@@ -159,7 +159,7 @@ def replies_table(replies: pd.DataFrame, key: str = "rep") -> None:
     filtered, size = toolbar(view, key, ["Page", "Reply"], {"Page": "Page"})
 
     if filtered.empty:
-        empty_state("No matching replies", "Try a different search term.", "⌕")
+        empty_state("No matching replies", "Try a different search term.", "search")
         return
 
     page = paginate(filtered, size, key)
@@ -179,7 +179,7 @@ def replies_table(replies: pd.DataFrame, key: str = "rep") -> None:
 def page_summary_table(pages: list, key: str = "pgs") -> None:
     """Compact per-page league table with an inline reply-rate bar."""
     if not pages:
-        empty_state("No pages configured", "Add targets on the Pages screen.", "▤")
+        empty_state("No pages configured", "Add targets on the Pages screen.", "total")
         return
 
     frame = pd.DataFrame([{

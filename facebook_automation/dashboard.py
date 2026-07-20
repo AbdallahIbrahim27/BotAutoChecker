@@ -36,7 +36,7 @@ from ui.views import analytics_view, logs, messages, overview, pages_view, repli
 from ui.views import settings as settings_view
 from ui.views.context import load
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "2.0.0"
 
 # Nav label -> (view module, page subtitle)
 ROUTES = {
@@ -99,7 +99,7 @@ def require_token() -> bool:
 def _handle_controls(actions: dict) -> None:
     """Apply whichever global control was pressed."""
     if actions["theme"]:
-        st.session_state["dark_mode"] = not st.session_state.get("dark_mode", False)
+        st.session_state["dark_mode"] = not st.session_state.get("dark_mode", True)
         st.rerun()
     if actions["refresh"]:
         st.cache_data.clear()
@@ -137,13 +137,16 @@ def _auto_refresh(running: bool) -> None:
 def render() -> None:
     """Render the whole dashboard."""
     st.set_page_config(
-        page_title="BotChecker · Messenger Monitoring",
+        page_title="BotChecker · Helm",
         page_icon="◆",
         layout="wide",
         initial_sidebar_state="expanded",
     )
 
-    dark = bool(st.session_state.get("dark_mode", False))
+    # Dark is the default: helm.vision is a dark product and this dashboard
+    # is meant to read as part of it, so dark is the intended appearance
+    # rather than an opt-in. theme.is_dark() owns that default.
+    dark = theme.is_dark()
     theme.inject(dark)
 
     if not require_token():
@@ -153,6 +156,7 @@ def render() -> None:
     active = sidebar_component.render(
         active=st.session_state.get("active_page", "Dashboard"),
         dark=dark, running=data.running, version=APP_VERSION,
+        active_pages=data.active_pages,
     )
     st.session_state["active_page"] = active
 

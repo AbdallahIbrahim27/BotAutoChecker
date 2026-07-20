@@ -29,7 +29,7 @@ def _config_table() -> None:
         rows.append(
             f'<tr>'
             f'<td style="padding:.5rem .7rem;font-family:var(--mono);font-size:.78rem;'
-            f'color:var(--primary-600);white-space:nowrap">FBA_{name}</td>'
+            f'color:var(--primary);white-space:nowrap">FBA_{name}</td>'
             f'<td style="padding:.5rem .7rem;font-size:.82rem;font-weight:620;'
             f'color:var(--text);white-space:nowrap">{value}{unit}</td>'
             f'<td style="padding:.5rem .7rem;font-size:.8rem;color:var(--text-muted)">'
@@ -72,7 +72,7 @@ def _danger_zone(data: DashboardData) -> None:
         "A timestamped copy is written to <code>logs/archive/</code> first, so an "
         "accidental confirmation can still be recovered. These files hold "
         "conversation content from third-party pages that exists nowhere else.",
-        icon="⚑", tone="warning",
+        icon="flag", tone="warning",
     )
     st.markdown("<div style='height:.7rem'></div>", unsafe_allow_html=True)
 
@@ -212,7 +212,7 @@ def render(data: DashboardData) -> None:
             f"History &nbsp;<code>{config.HISTORY_CSV.name}</code><br>"
             f"Replies &nbsp;<code>{config.REPLIES_CSV.name}</code><br>"
             f"Session &nbsp;<code>{config.SESSION_DIR}</code>",
-            icon="▤", tone="primary",
+            icon="total", tone="primary",
         )
     with right:
         cards.info_card(
@@ -221,7 +221,7 @@ def render(data: DashboardData) -> None:
             "or share it. Use <code>python scripts/package.py</code> to build a "
             "distributable, or set <code>FBA_SESSION_DIR</code> to move it "
             "outside the project.",
-            icon="⚿", tone="danger",
+            icon="credentials", tone="danger",
         )
 
     _danger_zone(data)

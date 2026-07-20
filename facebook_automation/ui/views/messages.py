@@ -16,14 +16,14 @@ def render(data: DashboardData) -> None:
 
     t = data.totals
     cards.kpi_row([
-        dict(label="Total Sent", value=f"{t.sends:,}", icon="✈", tone="primary",
+        dict(label="Total Sent", value=f"{t.sends:,}", icon="sent", tone="primary",
              subtitle="all time"),
-        dict(label="Today", value=f"{data.today.sends:,}", icon="↗", tone="primary",
+        dict(label="Today", value=f"{data.today.sends:,}", icon="up", tone="primary",
              subtitle="since midnight",
              delta=analytics.trend(data.today.sends, data.yesterday.sends)),
-        dict(label="Skipped", value=f"{t.skipped:,}", icon="–", tone="neutral",
+        dict(label="Skipped", value=f"{t.skipped:,}", icon="skipped", tone="neutral",
              subtitle="page could not be messaged"),
-        dict(label="Errors", value=f"{t.errors:,}", icon="×",
+        dict(label="Errors", value=f"{t.errors:,}", icon="error",
              tone="danger" if t.errors else "neutral", subtitle="failed attempts"),
     ], columns=4)
 

@@ -23,26 +23,26 @@ def _kpi_specs(data: DashboardData) -> list[dict]:
     healthy = sum(1 for p in tracked if p.health == analytics.HEALTH_HEALTHY)
 
     return [
-        dict(label="Total Pages", value=str(configured), icon="▤", tone="primary",
+        dict(label="Total Pages", value=str(configured), icon="total", tone="primary",
              subtitle=f"{data.active_pages} active"
                       + (f" · {inactive} inactive" if inactive else "")),
-        dict(label="Messages Sent", value=f"{t.sends:,}", icon="✈", tone="primary",
+        dict(label="Messages Sent", value=f"{t.sends:,}", icon="sent", tone="primary",
              subtitle="all time"),
-        dict(label="Replies Received", value=f"{t.replies:,}", icon="✓",
+        dict(label="Replies Received", value=f"{t.replies:,}", icon="check",
              tone="success", subtitle="all time"),
-        dict(label="Reply Rate", value=f"{t.reply_rate:.1f}%", icon="◎",
+        dict(label="Reply Rate", value=f"{t.reply_rate:.1f}%", icon="rate",
              tone="success" if t.reply_rate >= 70 else
                   "warning" if t.reply_rate >= 35 else "danger",
              subtitle=f"{t.replies:,} of {t.sends:,} sends"),
-        dict(label="Pending Replies", value=f"{t.pending:,}", icon="◷",
+        dict(label="Pending Replies", value=f"{t.pending:,}", icon="clock",
              tone="warning", subtitle="sends with no answer"),
-        dict(label="Healthy Pages", value=f"{healthy}/{len(tracked)}", icon="♥",
+        dict(label="Healthy Pages", value=f"{healthy}/{len(tracked)}", icon="healthy",
              tone="success" if tracked and healthy == len(tracked) else "warning",
              subtitle="of configured pages"),
-        dict(label="Today's Messages", value=f"{today.sends:,}", icon="↗",
+        dict(label="Today's Messages", value=f"{today.sends:,}", icon="up",
              tone="primary", subtitle="vs yesterday",
              delta=analytics.trend(today.sends, yday.sends)),
-        dict(label="Today's Replies", value=f"{today.replies:,}", icon="↘",
+        dict(label="Today's Replies", value=f"{today.replies:,}", icon="replies",
              tone="success", subtitle="vs yesterday",
              delta=analytics.trend(today.replies, yday.replies)),
     ]
@@ -59,7 +59,7 @@ def render(data: DashboardData) -> None:
             "No monitoring data yet",
             "Press Start in the header to begin. Once the first cycle completes, "
             "metrics and charts will populate automatically.",
-            "◷",
+            "clock",
         )
         return
 
@@ -88,6 +88,16 @@ def render(data: DashboardData) -> None:
     with right:
         cards.chart_card("Overall success rate", "Across every send",
                          charts.success_gauge(data.totals.reply_rate, height=280))
+
+    # --- attempt-level timeline -------------------------------------------
+    # Sits above the aggregates on purpose: it is the only chart that shows
+    # individual attempts, and a correlated outage is visible here as a shape
+    # long before it moves a daily total.
+    cards.chart_card(
+        "Recent activity timeline",
+        "Every recent attempt, by page and outcome",
+        charts.activity_timeline(data.history),
+    )
 
     # --- page health + activity ------------------------------------------
     health_col, feed_col = st.columns([1.5, 1], gap="medium")

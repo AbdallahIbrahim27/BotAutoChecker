@@ -18,14 +18,14 @@ def render(data: DashboardData) -> None:
 
     cards.section("Monitored pages", f"{len(data.pages)} page(s) tracked")
     cards.kpi_row([
-        dict(label="Configured", value=str(len(data.configured)), icon="▤",
+        dict(label="Configured", value=str(len(data.configured)), icon="total",
              tone="primary", subtitle="rows in pages.csv"),
-        dict(label="Active", value=str(data.active_pages), icon="◉", tone="primary",
+        dict(label="Active", value=str(data.active_pages), icon="active", tone="primary",
              subtitle="with a valid URL"),
-        dict(label="Degraded", value=str(len(degraded)), icon="!",
+        dict(label="Degraded", value=str(len(degraded)), icon="warning",
              tone="warning" if degraded else "neutral",
              subtitle="missed the last send"),
-        dict(label="Down", value=str(len(down)), icon="×",
+        dict(label="Down", value=str(len(down)), icon="error",
              tone="danger" if down else "neutral",
              subtitle="silent 2+ runs in a row"),
     ], columns=4)
@@ -36,7 +36,7 @@ def render(data: DashboardData) -> None:
             "Pages needing attention",
             "These have not replied for two or more consecutive sends: "
             + ", ".join(f"<b>{p.name}</b>" for p in down),
-            icon="!", tone="danger",
+            icon="warning", tone="danger",
         )
 
     # --- per-page cards ---------------------------------------------------
@@ -48,7 +48,7 @@ def render(data: DashboardData) -> None:
             "No pages configured",
             "Add a page below with its Messenger conversation URL to start "
             "monitoring it.",
-            "▤",
+            "total",
         )
 
     # --- league table -----------------------------------------------------

@@ -1,9 +1,9 @@
-"""Sidebar navigation.
+"""Sidebar navigation and runner status.
 
 Uses ``streamlit-option-menu`` for the nav list because it gives a genuinely
 highlighted active item with icons — the one thing Streamlit's own widgets
 cannot express. Everything around it is styled from the shared tokens so the
-component does not look bolted on.
+component does not read as bolted on.
 """
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ from typing import List, Tuple
 import streamlit as st
 from streamlit_option_menu import option_menu
 
-from ui.theme import PALETTE
+from ui.colors import HELM, LIGHT, LIGHT_SEMANTIC, SEMANTIC
+from ui.components.badges import badge
 
 # (label, bootstrap icon name)
 NAV_ITEMS: List[Tuple[str, str]] = [
@@ -32,41 +33,55 @@ def _menu_styles(dark: bool) -> dict:
     The component renders in its own iframe, so it cannot read the page's CSS
     custom properties — "transparent" here still shows the iframe's own white
     default. Every colour therefore has to be passed in explicitly, resolved
-    from the same palette the stylesheet uses.
+    from the same palette the stylesheet uses so the two cannot drift.
     """
-    text = PALETTE["neutral"]["300"] if dark else PALETTE["neutral"]["600"]
-    hover = PALETTE["neutral"]["800"] if dark else PALETTE["neutral"]["100"]
-    surface = PALETTE["neutral"]["900"] if dark else "#ffffff"
+    if dark:
+        surface = HELM["ink_deep"]
+        text = HELM["text_muted"]
+        hover = HELM["surface_2"]
+        accent = SEMANTIC["primary"]["base"]
+        on_accent = SEMANTIC["primary"]["on"]
+        ring = "rgba(200,255,0,.22)"
+    else:
+        surface = LIGHT["ink_deep"]
+        text = LIGHT["text_muted"]
+        hover = LIGHT["surface_3"]
+        accent = LIGHT_SEMANTIC["primary"]
+        on_accent = LIGHT["accent_on"]
+        ring = "rgba(101,128,0,.22)"
+
     return {
         "container": {"padding": "0", "background-color": surface},
-        "icon": {"font-size": "0.95rem"},
+        "icon": {"font-size": "0.92rem"},
         "nav-link": {
-            "font-size": "0.86rem",
-            "font-weight": "550",
+            "font-size": "0.845rem",
+            "font-weight": "560",
+            "letter-spacing": "-0.008em",
             "color": text,
-            "padding": "0.55rem 0.75rem",
-            "margin": "0.12rem 0",
-            "border-radius": "10px",
+            "padding": "0.56rem 0.75rem",
+            "margin": "0.13rem 0",
+            "border-radius": "8px",
             "--hover-color": hover,
         },
         "nav-link-selected": {
-            "background-color": PALETTE["primary"]["600"],
-            "color": "white",
-            "font-weight": "620",
-            "box-shadow": "0 2px 8px rgba(79,70,229,.30)",
+            "background-color": accent,
+            "color": on_accent,
+            "font-weight": "700",
+            "box-shadow": f"0 2px 10px {ring}",
         },
     }
 
 
-def render(active: str, dark: bool, running: bool, version: str = "1.2.0") -> str:
+def render(active: str, dark: bool, running: bool, version: str = "2.0.0",
+           active_pages: int = 0) -> str:
     """Render the sidebar and return the selected nav label."""
     with st.sidebar:
         st.markdown(
             """<div class="sb-brand">
-  <div class="sb-mark">◆</div>
+  <div class="sb-mark">H</div>
   <div style="min-width:0">
     <div class="sb-name">BotChecker</div>
-    <div class="sb-ver">Messenger monitoring</div>
+    <div class="sb-ver">by Helm</div>
   </div>
 </div>""",
             unsafe_allow_html=True,
@@ -86,12 +101,25 @@ def render(active: str, dark: bool, running: bool, version: str = "1.2.0") -> st
             key=f"nav_{'dark' if dark else 'light'}",
         )
 
+        # Connection status lives here as well as in the header, so it stays
+        # visible on every screen even once the header has scrolled away.
+        st.markdown(
+            f"""<div class="sb-status">
+  <span style="color:var(--text-subtle)">Runner</span>
+  {badge("monitoring" if running else "stopped")}
+</div>
+<div class="sb-status">
+  <span style="color:var(--text-subtle)">Pages</span>
+  <span style="font-family:var(--mono);font-weight:600;color:var(--text)">
+    {active_pages} active</span>
+</div>""",
+            unsafe_allow_html=True,
+        )
+
         st.markdown(
             f"""<div class="sb-foot">
-  <div>Runner&nbsp;·&nbsp;
-    <b style="color:{'var(--success-600)' if running else 'var(--text-muted)'}">
-    {'active' if running else 'idle'}</b></div>
-  <div>Version {version}</div>
+  <div>BotChecker v{version}</div>
+  <div style="color:var(--text-faint)">Messenger uptime monitoring</div>
 </div>""",
             unsafe_allow_html=True,
         )

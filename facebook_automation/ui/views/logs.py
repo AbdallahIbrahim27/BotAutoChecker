@@ -25,16 +25,16 @@ def render(data: DashboardData) -> None:
     counts = _level_counts(raw)
 
     cards.kpi_row([
-        dict(label="Critical", value=str(counts["CRITICAL"]), icon="×",
+        dict(label="Critical", value=str(counts["CRITICAL"]), icon="error",
              tone="danger" if counts["CRITICAL"] else "neutral",
              subtitle="halting failures"),
-        dict(label="Errors", value=str(counts["ERROR"]), icon="!",
+        dict(label="Errors", value=str(counts["ERROR"]), icon="warning",
              tone="danger" if counts["ERROR"] else "neutral",
              subtitle="recorded in errors.log"),
-        dict(label="Warnings", value=str(counts["WARNING"]), icon="⚑",
+        dict(label="Warnings", value=str(counts["WARNING"]), icon="flag",
              tone="warning" if counts["WARNING"] else "neutral",
              subtitle="including skipped pages"),
-        dict(label="Log Size", value=_size(), icon="▤", tone="neutral",
+        dict(label="Log Size", value=_size(), icon="total", tone="neutral",
              subtitle="rotates at 2 MB"),
     ], columns=4)
 
@@ -46,7 +46,7 @@ def render(data: DashboardData) -> None:
             cards.empty_state(
                 "No events recorded yet",
                 "Events appear as the automation sends messages and reads replies.",
-                "◷",
+                "clock",
             )
         else:
             limit = st.slider("Events to show", 10, 200, 50, step=10,
@@ -61,7 +61,7 @@ def render(data: DashboardData) -> None:
             cards.empty_state(
                 "No errors logged",
                 "Warnings and errors from the automation will appear here.",
-                "✓",
+                "check",
             )
         else:
             st.code(raw, language="text")

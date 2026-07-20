@@ -17,21 +17,21 @@ def render(data: DashboardData) -> None:
         cards.empty_state(
             "Not enough data to analyse",
             "Analytics appear once the automation has completed at least one cycle.",
-            "◫",
+            "analytics",
         )
         return
 
     t = data.totals
     busiest = data.daily.loc[data.daily["Sent"].idxmax()] if not data.daily.empty else None
     cards.kpi_row([
-        dict(label="Days Tracked", value=str(len(data.daily)), icon="▦",
+        dict(label="Days Tracked", value=str(len(data.daily)), icon="days",
              tone="primary", subtitle="including idle days"),
         dict(label="Busiest Day", value=str(busiest["Sent"]) if busiest is not None else "0",
-             icon="▲", tone="primary",
+             icon="busiest", tone="primary",
              subtitle=str(busiest["Date"]) if busiest is not None else "—"),
-        dict(label="Avg Response", value=format_duration(t.avg_response), icon="◷",
+        dict(label="Avg Response", value=format_duration(t.avg_response), icon="clock",
              tone="primary", subtitle="send to reply detected"),
-        dict(label="Success Rate", value=f"{t.reply_rate:.1f}%", icon="◎",
+        dict(label="Success Rate", value=f"{t.reply_rate:.1f}%", icon="rate",
              tone="success" if t.reply_rate >= 70 else "warning",
              subtitle=f"{t.replies:,} of {t.sends:,} sends"),
     ], columns=4)
