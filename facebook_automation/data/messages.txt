@@ -4,6 +4,11 @@
 # its own list, so every cycle sends it a different message than the one before.
 # Lines under [default] are used for any page that has no section of its own.
 # Blank lines and lines starting with '#' are ignored.
+#
+# NOTE ON FORMAT: the page/URL banners below are '#' comments so they are never
+# transmitted. Numbering ("1.", "2.") is deliberately omitted — the parser sends
+# each non-comment line verbatim, so a leading "1. " would arrive in the client's
+# inbox as part of the message.
 
 [default]
 Hello, tell me about your services
@@ -12,23 +17,116 @@ How can I book or place an order?
 What are your working hours and how can I reach you?
 عايز أعرف الخدمات اللي بتقدموها والأسعار
 
-[MSA Page]
-Hello, tell me about your services
-What are the tuition fees for the Pharmacy faculty?
-عايز أعرف تفاصيل كلية الهندسة والتخصصات المتاحة
-Do you offer postgraduate or master's programs?
-ما هي شروط القبول في كلية طب الأسنان؟
-How can I apply for the 2026/2027 academic year?
-Is there student bus transportation and a gym on campus?
-بمجموعي ٨٥٪؜ أقدر أدخل كلية علوم الحاسب؟
 
+# ==================================================
+# Page: MSA Page
+# URL:  https://www.facebook.com/messages/t/307972039232881
+# Business: MSA University (Egypt) — faculties, admission, tuition categories
+# ==================================================
+[MSA Page]
+Hi! What's the ETA on getting my result after I submit the online application? BTW is the English placement test on campus or online?
+أنا مجموعي ٨٨٪ علمي رياضة، أقدر أدخل هندسة ولا لازم أعلى من كده؟
+Could you clarify how the A, B and C tuition categories are calculated for a Pharmacy applicant?
+التقديم لسنة ٢٠٢٦/٢٠٢٧ قرب يقفل؟ محتاج أعرف آخر ميعاد ضروري 🙏
+Do you offer scholarships for high achievers, and can a scholarship be combined with a sibling discount?
+عايز أحوّل من جامعة تانية لكلية الصيدلة، المواد بتتعادل إزاي وبتاخد وقت قد إيه؟
+Is there a campus bus from Maadi, and does the tuition cover gym access? 🚌
+
+
+# ==================================================
+# Page: B.well Clinics Page
+# URL:  https://www.facebook.com/messages/t/983690884830563
+# Business: Multi-specialty medical centre in Suez, daily 10:00–22:00 except Fri
+# ==================================================
 [B.well Clinics Page]
-Hello, what medical services and specialties do you offer?
-How can I book an appointment with a doctor?
-What are your clinic working hours?
-Do you accept medical insurance?
-كم سعر الكشف، وهل يوجد فرع قريب مني؟
-عايز أحجز موعد، إزاي أقدر أعمل ده؟
+السلام عليكم، عايزة أحجز عند دكتورة نساء وتوليد الأسبوع الجاي، متاح إمتى؟
+Do you have a Clinical Nutrition consultant taking evening appointments?
+كشف الجلدية بكام؟ وهل الاستشارة بعد الكشف بفلوس تاني ولا مجانية؟
+My father needs a diabetic foot assessment ASAP — is there any slot today or tomorrow?
+الفرع في السويس بس ولا فيه فروع تانية؟ وإيه أقرب علامة مميزة ليه؟
+Are ultrasound and ECG done on-site, or do I need to go somewhere else for imaging? 🩺
+الجمعة مقفولين خالص؟ ولو الحالة طارئة أعمل إيه؟
+
+
+# ==================================================
+# Page: JRNY Page
+# URL:  https://www.facebook.com/messages/t/538193302942514
+# Business: Retreat experience design — Corporate, Founders and Industry tracks
+# ==================================================
+[JRNY Page]
+We're a 40-person tech team considering a two-day offsite in Q4. What does a typical corporate retreat include?
+بتنظموا الريتريتس دي فين؟ في مصر ولا برة؟ وإيه المدة المعتادة؟
+How does the Mind, Body, Soul methodology actually show up in the agenda? Genuinely curious 🤔
+الفاوندرز تراك ده مناسب لستارت أب في مرحلة إيه بالظبط؟
+What's the pricing model — per participant or a flat program fee? And does it cover travel and accommodation?
+محتاج أعرف لو فيه تواريخ متاحة الشهر الجاي، ممكن حد من الفريق يكلمني؟
+Can I DM you a brief instead of filling in a form? BTW what's the minimum group size?
+
+
+# ==================================================
+# Page: Care Clinics DEMO Page
+# URL:  https://www.facebook.com/messages/t/1169402139598664
+# Business: 20+ outpatient specialties across 9 branches, labs, imaging, dental
+# ==================================================
+[Care Clinics DEMO Page]
+التسعة فروع دي فين بالظبط؟ وفيه فرع قريب من المعادي؟
+Which branch has the physical therapy unit, and do I need a referral to book a session?
+عايز أعمل إيكو على القلب — متوفرة في أي فرع وبكام؟
+Do you offer inpatient admission at Shubra Misr, and what room categories are available?
+وحدة الأسنان بتشتغل بميعاد ولا بالدور؟ 🦷
+If I book here in the chat and then can't make it, how do I reschedule — and is there a cancellation fee?
+التحاليل بتتعمل في الفرع نفسه ولا بتتبعت لمعمل برة؟ والنتيجة بتطلع في قد إيه؟
+
+
+# ==================================================
+# Page: SWVL DEMO Page
+# URL:  https://www.facebook.com/messages/t/1196184470248396
+# Business: Bus / mass-transit booking app — city and intercity routes
+# ==================================================
+[SWVL DEMO Page]
+Is there a morning bus from Sheikh Zayed to Downtown? What's the ETA if I need to be there by 9?
+لو الأتوبيس اتأخر أو مجاش، بيتعمل إيه؟ الفلوس بترجع؟
+Can I pay with Fawry or ValU, or is it card only on intercity trips?
+فيه خط من القاهرة للإسكندرية؟ وبيقوم الساعة كام؟ 🚌
+Are seats assigned at the time of booking, and can I reserve two seats in a single transaction?
+حجزت رحلة النهاردة وعايز ألغيها حالاً، أعمل إيه؟
+Do you have monthly subscriptions or a student discount? BTW does the app still work if I lose signal at the stop?
+
+
+# ==================================================
+# Page: Freelance Yard DEMO Page
+# URL:  https://www.facebook.com/messages/t/1149984521539439
+# Business: Freelancing marketplace — escrow payments, 13% platform commission
+# ==================================================
+[Freelance Yard DEMO Page]
+أنا مصمم جرافيك، إزاي أعمل حساب فريلانسر وأبدأ أستلم شغل؟
+The 13% commission — is that deducted from the client's budget or from the freelancer's payout?
+لو العميل مرضيش عن الشغل بعد التسليم، الفلوس بترجعله ولا فيه تحكيم؟
+How long does a withdrawal to a bank account usually take to clear?
+عايز أنزل مشروع تطبيق موبايل، أكتب الميزانية بالمصري ولا بالدولار؟ 🤔
+Do you vet freelancers before they can bid, or can anyone submit a proposal?
+محتاج فريلانسر يخلص شغل خلال ٤٨ ساعة، ينفع أنزل مشروع مستعجل؟
+
+
+# ==================================================
+# Page: Sharks Tank DEMO Page
+# URL:  https://www.facebook.com/messages/t/1176008362267561
+# Business: Shark Tank Egypt — founder applications, pitch prep, casting portal
+# ==================================================
+[Sharks Tank DEMO Page]
+What's the eligibility criteria to pitch? Do we need to be generating revenue already?
+التقديم مفتوح دلوقتي للموسم الجديد؟ وآخر ميعاد للتسجيل إمتى؟
+Is the application portal English-only, or can we submit our deck in Arabic?
+شركتي لسه فكرة من غير منتج، ينفع أقدم ولا لازم يكون فيه prototype؟
+Tried signing up on the portal and it won't accept my phone number — can someone help ASAP? 🙏
+لو اتقبلت، التصوير بيبقى فين وبياخد كام يوم؟
+How much equity do the sharks typically ask for, and is a deal binding once filming ends?
+
+
+# ==================================================
+# Pages below are not currently in pages.csv but were active recently.
+# Kept so their tailored pools are not lost if they are added back.
+# ==================================================
 
 [Dar El Tarbiah - American Section Page]
 Hello, tell me about the American section and the diploma you offer
@@ -45,43 +143,3 @@ How many subjects do students take, and when are the exams?
 How can I register my child, and what documents are required?
 ما هي شروط القبول في القسم البريطاني؟
 هل يوجد باص مدرسي وأنشطة بعد اليوم الدراسي؟
-
-[JRNY Page]
-Hello, tell me about what you offer
-What are your prices and packages?
-How can I book or place an order?
-Do you have any current offers or discounts?
-عايز أعرف الخدمات اللي بتقدموها والأسعار
-What are your working hours and how can I reach you?
-
-[Care Clinics DEMO Page]
-Hello, what medical services and specialties do you offer?
-How can I book an appointment with a doctor?
-What are your clinic working hours?
-Do you accept medical insurance?
-كم سعر الكشف، وهل يوجد فرع قريب مني؟
-عايز أحجز موعد، إزاي أقدر أعمل ده؟
-
-[SWVL DEMO Page]
-Hello, how does the booking work and which routes do you cover?
-How much is a ride, and how do I pay?
-Do you have a bus from Nasr City to New Cairo?
-What are the pickup times and stations?
-عايز أعرف خطوط الأتوبيس المتاحة والأسعار
-Can I cancel or reschedule a booked ride?
-
-[Freelance Yard DEMO Page]
-Hello, tell me about your services and how the platform works
-How do I hire a freelancer for my project?
-What are your prices and commission rates?
-How do I sign up as a freelancer?
-عايز أعرف إزاي أبدأ وأنشر مشروع
-How are payments handled and secured?
-
-[Sharks Tank Page]
-Hello, tell me about your services
-What are your prices and packages?
-How can I book or place an order?
-Do you have any current offers?
-عايز أعرف الخدمات اللي بتقدموها والأسعار
-What are your working hours and how can I reach you?

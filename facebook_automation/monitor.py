@@ -11,10 +11,25 @@ surfacing under MSA). Reading only inside the message grid excludes it.
 Sender direction is inferred from geometry, which is language-independent and
 resilient to Facebook's changing class names: the page's incoming messages are
 left-aligned, while our outgoing messages sit at or right of the column centre
-(defined by the message composer). A reply is a *newly appeared* incoming
-message — pages such as universities show an automated greeting the moment a
-chat opens, so the incoming messages already present before we send are recorded
-as a baseline and excluded.
+(defined by the message composer).
+
+A reply is an incoming message that appears **below our own sent message** in the
+thread. That position is the primary test, because it is the one thing that
+cannot be faked by timing: everything above the message we just sent was already
+there, whatever the reader believed beforehand. Older revisions instead compared
+against a *baseline* snapshot taken before sending, and trusted that snapshot
+absolutely — so when the baseline came back empty (the thread had not finished
+rendering, or the read was rejected outright) every message already in the
+conversation looked new, and the newest of them was logged as a fresh reply.
+That produced confident false positives: a school's "For inquiries, kindly call
+…" from three days earlier was recorded as an 18-second response, and the
+dashboard showed a 100% reply rate for a page that had answered nothing.
+
+The baseline is still used, but only as a fallback for when our sent message
+cannot be located in the thread, and only when the baseline read actually
+succeeded. An unanchored, untrusted read now reports *no reply* — a false
+negative, which is visible and harmless, rather than a fabricated answer
+attributed to someone else's chatbot.
 
 **The geometry assumption is load-bearing and unverifiable from Python**, so the
 reader validates it in-page and reports why a read is untrustworthy rather than
@@ -29,12 +44,40 @@ the reply log as if a chatbot had said it.
 from __future__ import annotations
 
 import logging
-from typing import Dict, List, Optional
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 from playwright.async_api import Page
 
 import config
 import platforms
+
+
+@dataclass(frozen=True)
+class Baseline:
+    """What was in the thread before we sent, and whether we actually know it.
+
+    ``trusted`` is the field that matters. :meth:`ReplyMonitor.read_bubbles`
+    returns an empty list both when the thread genuinely holds no messages and
+    when the read was rejected, and the two used to be indistinguishable to the
+    caller. Collapsing them meant a failed read was silently interpreted as an
+    empty conversation, which is the strongest possible claim rather than the
+    weakest.
+
+    ``sent_text`` is the message we are about to send. It lets the detector
+    anchor on our own bubble instead of relying on this snapshot at all.
+    """
+
+    texts: List[str] = field(default_factory=list)
+    trusted: bool = True
+    sent_text: Optional[str] = None
+
+    @classmethod
+    def coerce(cls, value: Union["Baseline", Sequence[str], None]) -> "Baseline":
+        """Accept a bare list of texts as a trusted, unanchored baseline."""
+        if isinstance(value, cls):
+            return value
+        return cls(texts=list(value or []))
 
 # Shared with ``diagnose.py``: the diagnostic tool exists to report what the
 # production reader sees, so both must run the *same* traversal and the *same*
@@ -188,27 +231,137 @@ class ReplyMonitor:
         self._log = logger
         self._platform = platform or platforms.DEFAULT
 
-    async def incoming_snapshot(self) -> List[str]:
-        """Return the texts of incoming (page) messages currently in the thread.
+    async def incoming_snapshot(self, sent_text: Optional[str] = None) -> Baseline:
+        """Capture the thread as it stands *before* sending.
 
-        Call this *before* sending so pre-existing automated greetings are
-        captured as a baseline and not mistaken for a reply.
+        Records whether the read succeeded, so a rejected read is not later
+        mistaken for an empty conversation. Pass *sent_text* — the message about
+        to be sent — so the detector can anchor on our own bubble.
         """
-        bubbles = await self.read_bubbles()
-        return [str(b["text"]) for b in bubbles if b.get("incoming")]
+        ok, bubbles = await self._read()
+        return Baseline(
+            texts=[str(b["text"]) for b in bubbles if b.get("incoming")],
+            trusted=ok,
+            sent_text=sent_text,
+        )
 
-    async def detect_reply(self, baseline_incoming: List[str]) -> Optional[str]:
-        """Return the reply text if a new incoming message appeared, else ``None``.
+    async def detect_reply(
+        self, baseline: Union[Baseline, Sequence[str], None]
+    ) -> Optional[str]:
+        """Return the reply text if the page has answered, else ``None``.
 
-        ``baseline_incoming`` is the snapshot taken before sending. An incoming
-        message counts as new when it appears more times than it did in the
-        baseline, so a page that repeats an earlier line verbatim is still
-        detected — comparing set membership alone treated a repeated canned
-        answer as "already seen" and reported no reply.
+        Prefers position: an incoming message below our own sent message is new
+        by construction, no matter what the pre-send snapshot said. Only when
+        our message cannot be found in the thread does this fall back to
+        comparing against the baseline, and only if that baseline is trustworthy.
         """
-        bubbles = await self.read_bubbles()
+        base = Baseline.coerce(baseline)
+        ok, bubbles = await self._read()
+        if not ok:
+            return None
+
+        anchor = self._find_sent_message(bubbles, base.sent_text)
+        if anchor is not None:
+            # Everything below our own message postdates it. No baseline
+            # arithmetic needed - and none wanted, since a page is entitled to
+            # answer with the same words it used before we sent.
+            new_incoming = [
+                str(b["text"]) for b in bubbles[anchor + 1:] if b.get("incoming")
+            ]
+        elif base.trusted:
+            new_incoming = self._beyond_baseline(bubbles, base.texts)
+        else:
+            # No anchor and no reliable baseline: we cannot tell an answer from
+            # thread history. Reporting "no reply" understates what happened;
+            # reporting a reply would invent one.
+            self._log.warning(
+                "Cannot tell new messages from existing ones in this %s thread: "
+                "the pre-send read failed and the sent message was not found. "
+                "Reporting no reply rather than guessing.",
+                self._platform.label,
+            )
+            return None
+
+        if not new_incoming:
+            return None
+        return self._clean_reply(new_incoming[-1])
+
+    async def read_bubbles(self) -> List[Dict[str, object]]:
+        """Return the thread's text bubbles, or ``[]`` if the read is untrustworthy.
+
+        Public because ``diagnose.py`` reports on exactly what the production
+        reader sees; a private method there would have to duplicate this logic.
+        Callers that must distinguish "nothing there" from "could not tell" want
+        :meth:`_read` instead — conflating the two is what produced phantom
+        replies.
+        """
+        _ok, bubbles = await self._read()
+        return bubbles
+
+    async def _read(self) -> Tuple[bool, List[Dict[str, object]]]:
+        """Return ``(read_succeeded, bubbles)``.
+
+        The boolean is the part that cannot be inferred from the list: an empty
+        list means "no messages" when ok, and "no idea" when not.
+        """
+        limits = {
+            "minComposerWidth": config.MIN_COMPOSER_WIDTH,
+            "maxBubbles": config.MAX_PLAUSIBLE_BUBBLES,
+            "threadMarkers": list(self._platform.thread_link_markers),
+        }
+        try:
+            payload = await self._page.evaluate(_READ_BUBBLES_JS, limits)
+        except Exception as exc:
+            self._log.debug("Bubble read failed: %s", exc)
+            return False, []
+
+        if not isinstance(payload, dict):  # pragma: no cover - defensive
+            return False, []
+        if not payload.get("ok"):
+            # Surfaced at WARNING because a rejected read means reply detection
+            # is silently disabled until someone looks at it.
+            self._log.warning(
+                "Reply reader rejected this %s thread (%s). No reply will be "
+                "detected here; check the site's layout or the window size.",
+                self._platform.label,
+                payload.get("reason", "unknown reason"),
+            )
+            return False, []
+        return True, payload.get("bubbles") or []
+
+    # -- internals ----------------------------------------------------------
+    def _find_sent_message(
+        self, bubbles: List[Dict[str, object]], sent_text: Optional[str]
+    ) -> Optional[int]:
+        """Index of our own sent message, or ``None`` if it is not on screen.
+
+        Searches from the bottom: the same message is sent to a page on every
+        cycle, so the thread routinely holds several identical outgoing bubbles
+        and only the last one is the send we are currently waiting on.
+        """
+        if not sent_text:
+            return None
+        wanted = self._normalize(sent_text)
+        if not wanted:
+            return None
+        for index in range(len(bubbles) - 1, -1, -1):
+            bubble = bubbles[index]
+            if bubble.get("incoming"):
+                continue
+            if self._normalize(str(bubble.get("text", ""))) == wanted:
+                return index
+        return None
+
+    def _beyond_baseline(
+        self, bubbles: List[Dict[str, object]], baseline_texts: List[str]
+    ) -> List[str]:
+        """Incoming messages present more often now than before we sent.
+
+        Counting occurrences rather than testing set membership means a page
+        that repeats an earlier line verbatim still registers as having replied.
+        """
         remaining: Dict[str, int] = {}
-        for text in baseline_incoming:
+        for text in baseline_texts:
             key = self._normalize(text)
             remaining[key] = remaining.get(key, 0) + 1
 
@@ -222,43 +375,8 @@ class ReplyMonitor:
                 remaining[key] -= 1     # accounted for by the baseline
                 continue
             new_incoming.append(text)
+        return new_incoming
 
-        if not new_incoming:
-            return None
-        return self._clean_reply(new_incoming[-1])
-
-    async def read_bubbles(self) -> List[Dict[str, object]]:
-        """Return the thread's text bubbles, or ``[]`` if the read is untrustworthy.
-
-        Public because ``diagnose.py`` reports on exactly what the production
-        reader sees; a private method there would have to duplicate this logic.
-        """
-        limits = {
-            "minComposerWidth": config.MIN_COMPOSER_WIDTH,
-            "maxBubbles": config.MAX_PLAUSIBLE_BUBBLES,
-            "threadMarkers": list(self._platform.thread_link_markers),
-        }
-        try:
-            payload = await self._page.evaluate(_READ_BUBBLES_JS, limits)
-        except Exception as exc:
-            self._log.debug("Bubble read failed: %s", exc)
-            return []
-
-        if not isinstance(payload, dict):  # pragma: no cover - defensive
-            return []
-        if not payload.get("ok"):
-            # Surfaced at WARNING because a rejected read means reply detection
-            # is silently disabled until someone looks at it.
-            self._log.warning(
-                "Reply reader rejected this %s thread (%s). No reply will be "
-                "detected here; check the site's layout or the window size.",
-                self._platform.label,
-                payload.get("reason", "unknown reason"),
-            )
-            return []
-        return payload.get("bubbles") or []
-
-    # -- internals ----------------------------------------------------------
     @staticmethod
     def _normalize(text: str) -> str:
         """Collapse whitespace and lowercase for tolerant comparison."""

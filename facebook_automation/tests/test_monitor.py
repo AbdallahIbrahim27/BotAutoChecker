@@ -12,7 +12,7 @@ from typing import Any, Dict, List
 
 
 import config
-from monitor import ReplyMonitor
+from monitor import Baseline, ReplyMonitor
 
 
 class FakePage:
@@ -53,7 +53,116 @@ async def test_snapshot_returns_only_incoming(log: logging.Logger) -> None:
         ]),
         log,
     )
-    assert await monitor.incoming_snapshot() == ["automated greeting"]
+    snapshot = await monitor.incoming_snapshot()
+    assert snapshot.texts == ["automated greeting"]
+    assert snapshot.trusted is True
+
+
+async def test_snapshot_of_a_rejected_read_is_marked_untrusted(
+    log: logging.Logger,
+) -> None:
+    """An empty snapshot must not be able to masquerade as an empty thread."""
+    monitor = monitor_for(
+        {"ok": False, "reason": "composer not found", "bubbles": []}, log)
+    snapshot = await monitor.incoming_snapshot()
+    assert snapshot.texts == []
+    assert snapshot.trusted is False
+
+
+# ---------------------------------------------------------------------------
+# Position, not history: the phantom-reply regression
+# ---------------------------------------------------------------------------
+async def test_thread_history_is_not_a_reply_when_the_baseline_came_back_empty(
+    log: logging.Logger,
+) -> None:
+    """The Dar El Tarbiah bug, reproduced exactly.
+
+    The pre-send read returned nothing because the thread had not rendered yet.
+    Every message already in the conversation then looked new, and the newest of
+    them - a school's contact details from three days earlier - was logged as an
+    18-second reply, giving a silent page a 100% reply rate on the dashboard.
+    """
+    monitor = monitor_for(
+        ok_payload([
+            bubble("For inquiries, Kindly call: 01144448207", True, 10),
+            bubble("Hello, tell me about the American section", False, 20),
+            bubble("What are the tuition fees for the next academic year?", False, 30),
+            bubble("Hello, tell me about the American section", False, 40),
+        ]),
+        log,
+    )
+    empty_baseline = Baseline(
+        texts=[], trusted=False,
+        sent_text="Hello, tell me about the American section")
+    assert await monitor.detect_reply(empty_baseline) is None
+
+
+async def test_a_message_below_our_own_is_a_reply(log: logging.Logger) -> None:
+    monitor = monitor_for(
+        ok_payload([
+            bubble("old page message", True, 10),
+            bubble("my question", False, 20),
+            bubble("the actual answer", True, 30),
+        ]),
+        log,
+    )
+    baseline = Baseline(texts=[], trusted=False, sent_text="my question")
+    assert await monitor.detect_reply(baseline) == "the actual answer"
+
+
+async def test_the_last_send_anchors_when_the_same_text_was_sent_before(
+    log: logging.Logger,
+) -> None:
+    """Each cycle re-sends the same message, so identical outgoing bubbles pile up.
+
+    Anchoring on the first would treat the previous cycle's answer as this
+    cycle's, reporting a reply that never came.
+    """
+    monitor = monitor_for(
+        ok_payload([
+            bubble("tell me about the IGCSE section", False, 10),
+            bubble("Our IGCSE section follows the British system", True, 20),
+            bubble("tell me about the IGCSE section", False, 30),
+        ]),
+        log,
+    )
+    baseline = Baseline(
+        texts=[], trusted=False, sent_text="tell me about the IGCSE section")
+    assert await monitor.detect_reply(baseline) is None
+
+
+async def test_position_beats_a_baseline_that_would_cancel_a_real_reply(
+    log: logging.Logger,
+) -> None:
+    """A page may answer with the exact words it used before we sent."""
+    monitor = monitor_for(
+        ok_payload([
+            bubble("How can I help?", True, 10),
+            bubble("my question", False, 20),
+            bubble("How can I help?", True, 30),
+        ]),
+        log,
+    )
+    baseline = Baseline(texts=["How can I help?"], sent_text="my question")
+    assert await monitor.detect_reply(baseline) == "How can I help?"
+
+
+async def test_unanchored_untrusted_baseline_refuses_to_guess(
+    log: logging.Logger,
+) -> None:
+    """No anchor and no reliable baseline: report nothing, do not invent."""
+    monitor = monitor_for(ok_payload([bubble("some page message", True, 10)]), log)
+    baseline = Baseline(texts=[], trusted=False, sent_text="never rendered")
+    assert await monitor.detect_reply(baseline) is None
+
+
+async def test_unanchored_but_trusted_baseline_still_detects(
+    log: logging.Logger,
+) -> None:
+    """Falling back is fine when the pre-send read actually succeeded."""
+    monitor = monitor_for(ok_payload([bubble("a new answer", True, 10)]), log)
+    baseline = Baseline(texts=[], trusted=True, sent_text="not in the thread")
+    assert await monitor.detect_reply(baseline) == "a new answer"
 
 
 # ---------------------------------------------------------------------------

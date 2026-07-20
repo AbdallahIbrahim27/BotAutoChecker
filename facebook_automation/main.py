@@ -33,7 +33,7 @@ from health import PageHealth, Transition
 from logger import HistoryLogger, RepliesLogger, get_logger
 from login import ProfileLock, ProfileLocked, SessionManager
 from messenger import ConversationClient, MessageBlocked
-from monitor import ReplyMonitor
+from monitor import Baseline, ReplyMonitor
 from notifier import Notifier
 from rotation import MessageRotation
 from utils import PageTarget, StatsTracker
@@ -64,7 +64,7 @@ class SendResult:
     """
 
     started: float
-    baseline: List[str]
+    baseline: Baseline
     skip_reason: Optional[str] = None
 
 
@@ -392,11 +392,15 @@ class Application:
 
         block_reason = await client.detect_block()
         if block_reason is not None:
-            return SendResult(started=started, baseline=[], skip_reason=block_reason)
+            return SendResult(
+                started=started, baseline=Baseline(), skip_reason=block_reason)
 
         # Snapshot incoming messages BEFORE sending so any automated greeting
-        # already in the thread is not later mistaken for a reply.
-        baseline = await monitor.incoming_snapshot()
+        # already in the thread is not later mistaken for a reply. The message
+        # goes in too: it is the anchor the detector uses to tell an answer from
+        # thread history, and it is what makes detection correct even when this
+        # snapshot comes back empty because the thread has not rendered yet.
+        baseline = await monitor.incoming_snapshot(sent_text=message)
 
         try:
             await client.send_message(message)
@@ -406,7 +410,7 @@ class Application:
         return SendResult(started=started, baseline=baseline)
 
     async def _await_reply(
-        self, monitor: ReplyMonitor, baseline: List[str]
+        self, monitor: ReplyMonitor, baseline: Baseline
     ) -> Optional[str]:
         """Poll the thread for up to ``WAIT_REPLY`` seconds and return the first reply.
 
