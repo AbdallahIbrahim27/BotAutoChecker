@@ -191,6 +191,11 @@ class PageStats:
     silent_streak: int
     health: str
     configured: bool = True
+    #: Platform key ("messenger"/"instagram"), joined in from pages.csv. A page
+    #: that only exists in the log - renamed or removed since - has no entry
+    #: there, so it falls back to the default rather than being dropped.
+    platform: str = "messenger"
+
 
     @property
     def health_label(self) -> str:
@@ -225,7 +230,9 @@ def _health(sends: int, streak: int) -> str:
 
 
 def page_stats(
-    history: pd.DataFrame, configured_pages: Optional[List[str]] = None
+    history: pd.DataFrame,
+    configured_pages: Optional[List[str]] = None,
+    platform_map: Optional[dict] = None,
 ) -> List[PageStats]:
     """Per-page analytics, worst health first then busiest.
 
@@ -262,6 +269,7 @@ def page_stats(
                     silent_streak=streak,
                     health=_health(sends, streak),
                     configured=configured_pages is None or name in configured_pages,
+                    platform=(platform_map or {}).get(str(name), "messenger"),
                 )
             )
 
@@ -270,7 +278,8 @@ def page_stats(
             stats.append(
                 PageStats(name=name, sends=0, replies=0, no_replies=0, skipped=0,
                           errors=0, reply_rate=0.0, avg_response=0.0, last_sent=None,
-                          last_reply=None, silent_streak=0, health=HEALTH_UNKNOWN)
+                          last_reply=None, silent_streak=0, health=HEALTH_UNKNOWN,
+                          platform=(platform_map or {}).get(name, "messenger"))
             )
 
     stats.sort(key=lambda s: (_HEALTH_ORDER[s.health], -s.sends, s.name))

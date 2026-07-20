@@ -27,6 +27,7 @@ import pandas as pd
 
 import config
 import logger as log_module
+import platforms
 import utils
 
 try:
@@ -317,6 +318,31 @@ def configured_pages() -> List[str]:
         return []
     return [str(name).strip() for name in frame["PageName"].dropna()
             if str(name).strip()]
+
+
+def page_platforms() -> dict:
+    """Return ``{page name: platform key}`` from ``pages.csv``.
+
+    The history log records only a page *name*, not which product it lives on,
+    so the platform has to be joined back in from the target list. Doing that
+    here rather than widening history.csv keeps every existing log row valid —
+    a schema change would strand months of data behind a migration.
+    """
+    mapping = {}
+    try:
+        for target in utils.read_pages(config.PAGES_CSV):
+            mapping[target.name] = target.platform_key
+    except (ValueError, FileNotFoundError, OSError):
+        return {}
+    return mapping
+
+
+def platform_counts() -> dict:
+    """Return ``{platform key: active target count}``."""
+    counts = {}
+    for key in page_platforms().values():
+        counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 def active_page_count() -> int:

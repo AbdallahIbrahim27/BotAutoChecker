@@ -27,11 +27,12 @@ from playwright.async_api import (
 )
 
 import config
+import platforms
 import utils
 from health import PageHealth, Transition
 from logger import HistoryLogger, RepliesLogger, get_logger
 from login import ProfileLock, ProfileLocked, SessionManager
-from messenger import MessageBlocked, MessengerClient
+from messenger import ConversationClient, MessageBlocked
 from monitor import ReplyMonitor
 from notifier import Notifier
 from rotation import MessageRotation
@@ -92,9 +93,12 @@ class Application:
     async def run(self) -> None:
         """Load data, then loop forever processing pages and sleeping between cycles."""
         self._load_inputs()
+        breakdown = utils.platforms_in_use(self._pages)
         self._log.info(
-            "Loaded %d page(s) and %d message pool(s) (%d messages total).",
+            "Loaded %d target(s) across %s, and %d message pool(s) "
+            "(%d messages total).",
             len(self._pages),
+            ", ".join(f"{p.label}: {n}" for p, n in breakdown.items()) or "no platform",
             len(self._rotation.pools),
             self._rotation.total_messages,
         )
@@ -261,7 +265,10 @@ class Application:
         self._session = SessionManager(playwright, self._log)
         self._context = await self._session.launch()
         try:
-            self._page = await self._session.ensure_login(self._context)
+            # Only the platforms actually referenced by pages.csv, so a
+            # Messenger-only setup is never prompted for an Instagram login.
+            required = list(utils.platforms_in_use(self._pages))
+            self._page = await self._session.ensure_login(self._context, required)
         except Exception:
             await self._close_context()
             raise
@@ -303,7 +310,8 @@ class Application:
             await utils.wait_for_connection(self._log)
             message = self._rotation.next_message(target.name)
             self._log.info(
-                "[%s] message [%d/%d]: %s",
+                "[%s · %s] message [%d/%d]: %s",
+                target.platform_label,
                 target.name,
                 self._rotation.position(target.name),
                 len(self._rotation.pool_for(target.name)),
@@ -345,7 +353,7 @@ class Application:
         ``RETRY_COUNT`` times.
         """
         assert self._page is not None
-        monitor = ReplyMonitor(self._page, self._log)
+        monitor = ReplyMonitor(self._page, self._log, target.platform)
 
         result = await utils.async_retry(
             lambda: self._open_and_send(target, message),
@@ -376,13 +384,13 @@ class Application:
     async def _open_and_send(self, target: PageTarget, message: str) -> SendResult:
         """Retryable step: open the conversation, check it, snapshot and send."""
         assert self._page is not None
-        messenger = MessengerClient(self._page, self._log)
-        monitor = ReplyMonitor(self._page, self._log)
+        client = ConversationClient(self._page, self._log, target.platform)
+        monitor = ReplyMonitor(self._page, self._log, target.platform)
         started = utils.monotonic()
 
-        await messenger.open_conversation(target.url)
+        await client.open_conversation(target.url)
 
-        block_reason = await messenger.detect_block()
+        block_reason = await client.detect_block()
         if block_reason is not None:
             return SendResult(started=started, baseline=[], skip_reason=block_reason)
 
@@ -391,7 +399,7 @@ class Application:
         baseline = await monitor.incoming_snapshot()
 
         try:
-            await messenger.send_message(message)
+            await client.send_message(message)
         except MessageBlocked as exc:
             return SendResult(started=started, baseline=baseline, skip_reason=str(exc))
 

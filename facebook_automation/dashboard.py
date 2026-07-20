@@ -96,6 +96,21 @@ def require_token() -> bool:
 # ---------------------------------------------------------------------------
 # Chrome
 # ---------------------------------------------------------------------------
+def _platform_label(data) -> str:
+    """Name the platform(s) being monitored, for the header badge.
+
+    Shows the single platform when only one is configured, and a count when
+    targets span both - the operator needs to know at a glance that an
+    Instagram outage is in scope, not just a Messenger one.
+    """
+    counts = getattr(data, "platform_counts", {}) or {}
+    if not counts:
+        return "No targets"
+    if len(counts) == 1:
+        return next(iter(counts)).title()
+    return " · ".join(f"{n} {key}" for key, n in sorted(counts.items()))
+
+
 def _handle_controls(actions: dict) -> None:
     """Apply whichever global control was pressed."""
     if actions["theme"]:
@@ -169,6 +184,7 @@ def render() -> None:
         connected=service.file_mtime(config.HISTORY_CSV) > 0 or data.active_pages > 0,
         last_sync=st.session_state.get("last_sync") or header_component.now_label(),
         uptime=data.uptime,
+        platform=_platform_label(data),
     )
     _handle_controls(header_component.controls(data.running))
 

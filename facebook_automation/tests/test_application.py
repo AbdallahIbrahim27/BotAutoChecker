@@ -108,7 +108,11 @@ def install(app: main.Application, messenger: FakeMessenger, monitor: FakeMonito
 
     app._open_and_send = open_and_send                       # type: ignore[assignment]
     app._browser_is_dead = lambda exc: False                 # type: ignore[assignment]
-    main.ReplyMonitor = lambda page, log: monitor            # type: ignore[assignment]
+    # *args absorbs the platform now passed as a third argument. Kept loose on
+    # purpose: this double exists to stand in for the monitor, not to pin the
+    # constructor's arity, and a strict signature here would break every
+    # integration test the next time a collaborator gains a parameter.
+    main.ReplyMonitor = lambda *args, **kwargs: monitor       # type: ignore[assignment]
 
 
 @pytest.fixture(autouse=True)

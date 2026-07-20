@@ -10,7 +10,7 @@ import streamlit as st
 from ui.analytics import (HEALTH_DEGRADED, HEALTH_DOWN, HEALTH_HEALTHY,
                           PageStats, format_duration, relative_time)
 from ui import icons
-from ui.components.badges import health_badge
+from ui.components.badges import health_badge, platform_badge
 
 # tone -> (text colour var, tint background). Both sides come from the same
 # semantic token, so a tone can never be half-updated.
@@ -129,7 +129,8 @@ def page_card(stats: PageStats) -> None:
   <div class="pcard-h">
     <div style="min-width:0">
       <div class="pcard-n">{escape(stats.name)}</div>
-      <div style="margin-top:.35rem">{health_badge(stats.health)}{inactive}</div>
+      <div style="margin-top:.35rem;display:flex;gap:.3rem;flex-wrap:wrap">
+        {platform_badge(stats.platform)}{health_badge(stats.health)}{inactive}</div>
     </div>
   </div>
 

@@ -87,3 +87,19 @@ def outcome_badge(outcome: str) -> str:
     """Badge for a history row's outcome."""
     return badge({"Reply": "reply", "No reply": "no_reply",
                   "Skipped": "skipped", "Error": "error"}.get(outcome, "idle"))
+
+
+# Platform -> badge tone. Instagram takes the violet secondary rather than the
+# lime primary, so the two products are distinguishable at a glance without
+# either looking more important than the other.
+_PLATFORM_TONE = {
+    "messenger": ("Messenger", "info"),
+    "instagram": ("Instagram", "secondary"),
+}
+
+
+def platform_badge(platform_key: str) -> str:
+    """Badge naming the product a conversation lives on."""
+    label, tone = _PLATFORM_TONE.get(
+        platform_key, (platform_key.title() or "Unknown", "neutral"))
+    return f'<span class="badge badge-{tone}">{escape(label)}</span>'

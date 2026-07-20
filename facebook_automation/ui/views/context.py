@@ -34,6 +34,8 @@ class DashboardData:
     yesterday: Totals
     daily: pd.DataFrame
     configured: List[str]
+    platform_map: dict
+    platform_counts: dict
     active_pages: int
     running: bool
     uptime: Optional[float]
@@ -65,6 +67,7 @@ def load() -> DashboardData:
     """Build the snapshot for this script run."""
     history, replies = _load_frames(service.data_version())
     configured = service.configured_pages()
+    platform_map = service.page_platforms()
 
     today_start, tomorrow_start, yesterday_start = analytics.day_bounds()
 
@@ -72,12 +75,14 @@ def load() -> DashboardData:
         history=history,
         replies=replies,
         stats=service.load_stats(),
-        pages=analytics.page_stats(history, configured),
+        pages=analytics.page_stats(history, configured, platform_map),
         totals=analytics.totals(history),
         today=analytics.totals_between(history, today_start, tomorrow_start),
         yesterday=analytics.totals_between(history, yesterday_start, today_start),
         daily=analytics.daily_activity(history),
         configured=configured,
+        platform_map=platform_map,
+        platform_counts=service.platform_counts(),
         active_pages=service.active_page_count(),
         running=service.is_running(),
         uptime=service.runner_uptime(),

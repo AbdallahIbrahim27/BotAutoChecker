@@ -34,6 +34,7 @@ from typing import Dict, List, Optional
 from playwright.async_api import Page
 
 import config
+import platforms
 
 # Shared with ``diagnose.py``: the diagnostic tool exists to report what the
 # production reader sees, so both must run the *same* traversal and the *same*
@@ -50,11 +51,18 @@ _TRAVERSAL_JS = r"""
 
   // True when el is inside a link that navigates to another conversation, i.e.
   // a sidebar row (or a "jump to chat" link) rather than a real message bubble.
+  // The markers are supplied by the caller because each platform shapes these
+  // URLs differently - Messenger uses /t/ and /messages/, Instagram /direct/t/.
+  // Hard-coding one platform's shape would let the other's sidebar leak in and
+  // be read as replies.
+  const MARKERS = (typeof limits !== 'undefined' && limits && limits.threadMarkers)
+    ? limits.threadMarkers
+    : ['/t/', '/messages/'];
   const inConversationLink = (el) => {
     const a = el.closest('a[href]');
     if (!a) return false;
     const href = a.getAttribute('href') || '';
-    return href.includes('/t/') || href.includes('/messages/');
+    return MARKERS.some((m) => href.includes(m));
   };
 
   // Every leaf-most text node in the thread, with its geometry.
@@ -137,7 +145,7 @@ _READ_BUBBLES_JS = (
 # in main, flagged with its x-centre and whether it is inside a conversation link.
 DUMP_JS = (
     r"""
-() => {
+(limits) => {
 """
     + _TRAVERSAL_JS
     + r"""
@@ -163,11 +171,22 @@ DUMP_JS = (
 
 
 class ReplyMonitor:
-    """Read a conversation's thread and detect newly received replies."""
+    """Read a conversation's thread and detect newly received replies.
 
-    def __init__(self, page: Page, logger: logging.Logger) -> None:
+    *platform* supplies the thread-link markers used to exclude the left-hand
+    conversation sidebar from the read. It defaults to Messenger so existing
+    callers are unaffected.
+    """
+
+    def __init__(
+        self,
+        page: Page,
+        logger: logging.Logger,
+        platform: Optional["platforms.Platform"] = None,
+    ) -> None:
         self._page = page
         self._log = logger
+        self._platform = platform or platforms.DEFAULT
 
     async def incoming_snapshot(self) -> List[str]:
         """Return the texts of incoming (page) messages currently in the thread.
@@ -217,6 +236,7 @@ class ReplyMonitor:
         limits = {
             "minComposerWidth": config.MIN_COMPOSER_WIDTH,
             "maxBubbles": config.MAX_PLAUSIBLE_BUBBLES,
+            "threadMarkers": list(self._platform.thread_link_markers),
         }
         try:
             payload = await self._page.evaluate(_READ_BUBBLES_JS, limits)
@@ -230,8 +250,9 @@ class ReplyMonitor:
             # Surfaced at WARNING because a rejected read means reply detection
             # is silently disabled until someone looks at it.
             self._log.warning(
-                "Reply reader rejected this thread (%s). No reply will be "
-                "detected here; check Messenger's layout or the window size.",
+                "Reply reader rejected this %s thread (%s). No reply will be "
+                "detected here; check the site's layout or the window size.",
+                self._platform.label,
                 payload.get("reason", "unknown reason"),
             )
             return []

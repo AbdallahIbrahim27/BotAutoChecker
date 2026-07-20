@@ -184,6 +184,7 @@ def page_summary_table(pages: list, key: str = "pgs") -> None:
 
     frame = pd.DataFrame([{
         "Page": p.name,
+        "Platform": p.platform.title(),
         "Health": p.health_label,
         "Sent": p.sends,
         "Replies": p.replies,
@@ -198,6 +199,7 @@ def page_summary_table(pages: list, key: str = "pgs") -> None:
         hide_index=True,
         column_config={
             "Page": st.column_config.TextColumn("Page", width="medium"),
+            "Platform": st.column_config.TextColumn("Platform", width="small"),
             "Health": st.column_config.TextColumn("Health", width="small"),
             "Sent": st.column_config.NumberColumn("Sent", width="small"),
             "Replies": st.column_config.NumberColumn("Replies", width="small"),

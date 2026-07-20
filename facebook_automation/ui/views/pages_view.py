@@ -21,7 +21,9 @@ def render(data: DashboardData) -> None:
         dict(label="Configured", value=str(len(data.configured)), icon="total",
              tone="primary", subtitle="rows in pages.csv"),
         dict(label="Active", value=str(data.active_pages), icon="active", tone="primary",
-             subtitle="with a valid URL"),
+             subtitle=" · ".join(f"{n} {k}" for k, n in
+                                 sorted(data.platform_counts.items()))
+                      or "with a valid URL"),
         dict(label="Degraded", value=str(len(degraded)), icon="warning",
              tone="warning" if degraded else "neutral",
              subtitle="missed the last send"),
@@ -59,9 +61,12 @@ def render(data: DashboardData) -> None:
     # --- target editor ----------------------------------------------------
     cards.section("Target list", "data/pages.csv")
     st.caption(
-        "`MessengerURL` must be an https link on a Facebook or Messenger host — "
-        "the browser visiting these carries your live session, so other addresses "
-        "are refused. A row with a blank URL is kept but not monitored."
+        "Paste the conversation link and the platform is detected from it — "
+        "`facebook.com` / `messenger.com` links are monitored as Messenger, "
+        "`instagram.com/direct/t/…` links as Instagram. No extra column needed. "
+        "Links must be https on one of those hosts: the browser opening them "
+        "carries your live sessions, so any other address is refused. "
+        "A row with a blank URL is kept but not monitored."
     )
 
     frame = service.read_csv(config.PAGES_CSV)
@@ -77,9 +82,9 @@ def render(data: DashboardData) -> None:
             "PageName": st.column_config.TextColumn("Page name", required=True,
                                                     width="medium"),
             "MessengerURL": st.column_config.TextColumn(
-                "Messenger URL", width="large",
-                help="https://www.facebook.com/messages/t/<id> or "
-                     "https://www.messenger.com/t/<id>",
+                "Conversation URL", width="large",
+                help="Messenger: https://www.messenger.com/t/<id>  ·  "
+                     "Instagram: https://www.instagram.com/direct/t/<id>",
             ),
         },
     )

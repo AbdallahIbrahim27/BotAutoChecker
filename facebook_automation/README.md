@@ -138,6 +138,7 @@ An agency or in-house team running chatbots across many client pages has no vend
 - [Environment Variables](#environment-variables)
 - [Running the Project](#running-the-project)
 - [Configuration](#configuration)
+  - [Monitoring Instagram](#monitoring-instagram)
 - [How It Works](#how-it-works)
 - [User Guide](#user-guide)
 - [Dashboard Guide](#dashboard-guide)
@@ -264,6 +265,7 @@ graph LR
 |---|---|---|
 | `main.Application` | Sequencing, browser lifecycle, retry boundary | How to click, how to read, what to send |
 | `messenger.MessengerClient` | Opening a conversation, detecting blocks, sending | Deciding *what* to send, reading replies |
+| `platforms.Platform` | Everything that differs between chat products | Any behaviour |
 | `monitor.ReplyMonitor` | Reading the thread, classifying bubbles, detecting new incoming | Sending, persistence |
 | `login.SessionManager` | Launching Chromium, first-time login, session persistence | Anything about conversations |
 | `login.ProfileLock` | Mutual exclusion over the Chromium profile | Everything else |
@@ -773,6 +775,67 @@ How can I apply for the 2026/2027 academic year?
 - Startup **fails fast** if any page resolves to no pool at all, with a message naming the pages.
 - A single-message pool logs a warning: it will repeat every cycle, which makes an unresponsive bot harder to distinguish from a bot correctly ignoring a duplicate.
 - Unicode is fully supported — the reply reader classifies by geometry, not by language.
+
+### Monitoring Instagram
+
+Instagram DMs are monitored exactly like Messenger conversations — same cycle, same browser, same dashboard, same alerting. **The platform is inferred from the URL host**, so there is no `Platform` column to keep in sync and no migration for an existing `pages.csv`:
+
+```csv
+PageName,MessengerURL
+MSA Page,https://www.facebook.com/messages/t/307972039232881
+MSA Instagram,https://www.instagram.com/direct/t/17845112233445566
+B.well Clinics Page,https://www.facebook.com/messages/t/983690884830563
+```
+
+> Inferring rather than declaring is deliberate: a `Platform` column would be a second source of truth that can disagree with the URL, and the disagreement would only surface as a confusing mid-cycle failure.
+
+The column may also be named `ConversationURL`, `URL` or `ThreadURL` — `MessengerURL` reads oddly next to an instagram.com address, but it is still accepted so existing files keep working untouched.
+
+**To find a thread URL:** open the conversation at `instagram.com/direct/` and copy the address bar.
+
+#### One-time Instagram login
+
+Instagram is a separate account with separate cookies, so the first run with an Instagram target opens a login prompt for it — the same flow as Facebook, and only once:
+
+```
+============================================================
+ INSTAGRAM LOGIN REQUIRED
+============================================================
+```
+
+Only platforms actually present in `pages.csv` are ever prompted for. A Messenger-only configuration never sees this.
+
+#### Verify the selectors once
+
+Instagram has shipped both a `<textarea>` and a `contenteditable` composer at different times and currently varies by rollout, so the shipped selector list is researched rather than measured. Run the diagnostic once against a real thread to confirm which one matches:
+
+```bash
+# with the automation stopped — they share the browser profile
+python diagnose.py --platform instagram
+```
+
+It sends nothing. It prints which composer selector matched, the composer's position and width, and every text node exactly as the reply reader classifies it:
+
+```
+MSA Instagram   [Instagram]
+  composer selectors tried, in order:
+    [MATCH] textarea[placeholder^="Message"]
+    [  -  ] div[aria-label^="Message"][contenteditable="true"]
+  composer: {'left': 412, 'right': 1180, 'width': 768, 'center': 796}
+  all text in [role=main]  (link=inside a conversation link):
+    cx=  520  left= 430  LINK(sidebar) | MSA Egypt
+    cx=  700  left= 480               | Hi! How can I help?
+```
+
+If no selector matches, or the composer is missing, the reader **refuses the read** and logs a `WARNING` rather than inventing a reply — the same safety property that protects Messenger. Send the diagnostic output to whoever maintains `platforms.py` and prune the list to the selector that actually matched.
+
+> **⚠ Account risk.** Instagram is materially more aggressive than Facebook about automated activity. An account used this way has a real chance of being rate-limited or restricted. Use a dedicated or burner account — not a personal one, and not one you cannot afford to lose. Raising `FBA_SEND_INTERVAL` reduces the exposure.
+
+#### Adding a third platform
+
+Add one `Platform` entry to `platforms.py` — hosts, auth cookie, composer selectors, block phrases, thread-link markers — and nothing else changes. If a module ever grows an `if platform.key == ...`, that is the signal the abstraction has sprung a leak.
+
+---
 
 ### 3. Tune runtime behaviour
 
@@ -2486,7 +2549,7 @@ Two consecutive sends got no reply within `WAIT_REPLY`. Either the bot is genuin
 No. You type it into a real browser window; the application never sees it. Only session cookies are persisted, in `session/`.
 
 **Can I use this for Instagram?**
-Not as it stands. The URL allowlist, selectors and reply geometry are Messenger-specific. Instagram DMs would need a parallel adapter.
+Yes. Paste an `https://www.instagram.com/direct/t/<id>` link into `pages.csv` and it is monitored alongside your Messenger targets — same cycle, same browser, same dashboard. The platform is inferred from the URL host, so there is no extra column and no migration. You will be prompted once for an Instagram login, because it is a separate account from Facebook. See [Monitoring Instagram](#monitoring-instagram).
 
 **Why is `pages.csv` gitignored but `pages.example.csv` tracked?**
 Your target list identifies real client conversations. The example is a template.
@@ -2548,7 +2611,7 @@ Ordered by value, with the real trade-offs attached.
 
 **11. Encryption at rest** for `session/` and the conversation logs.
 
-**12. Instagram DM support** as a parallel adapter, reusing the loop, health tracking and dashboard.
+**12. WhatsApp Business support** as a third platform. The adapter seam already exists (`platforms.py`); WhatsApp Web would need one `Platform` entry plus a login flow, since it authenticates by QR rather than by password.
 
 **13. Export.** PDF or scheduled email reports for client-facing uptime summaries.
 

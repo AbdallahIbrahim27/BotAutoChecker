@@ -18,6 +18,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import platforms
+
 # ---------------------------------------------------------------------------
 # Environment helpers
 # ---------------------------------------------------------------------------
@@ -136,34 +138,35 @@ PAGES_CSV: Path = DATA_DIR / "pages.csv"
 MESSAGES_FILE: Path = DATA_DIR / "messages.txt"
 
 # ---------------------------------------------------------------------------
-# Facebook / Messenger
+# Platforms
 # ---------------------------------------------------------------------------
-HOME_URL: str = "https://www.facebook.com/"
-LOGIN_URL: str = "https://www.facebook.com/login"
+# Everything that differs between Messenger and Instagram - auth cookie,
+# composer selectors, block phrases, allowed hosts - lives in `platforms.py`.
+# The names below are kept as module-level constants because the rest of the
+# codebase and the existing tests import them, but they are now *derived* from
+# the registry rather than being a second place to edit. Adding a platform means
+# editing platforms.py and nothing here.
+HOME_URL: str = platforms.MESSENGER.home_url
+LOGIN_URL: str = platforms.MESSENGER.login_url
 MESSENGER_BASE: str = "https://www.messenger.com"
 
-APP_NAME: str = "Facebook Messenger Automation"
+APP_NAME: str = "Helm BotChecker"
 
-# Cookie that is only present once the user is authenticated.
-AUTH_COOKIE: str = "c_user"
+# Cookie proving an authenticated Messenger session. Instagram uses a different
+# one (`sessionid`); see platforms.INSTAGRAM.
+AUTH_COOKIE: str = platforms.MESSENGER.auth_cookie
 
-# Hosts a conversation URL is allowed to point at. Targets are operator-supplied
-# (and editable through the dashboard), and they are handed to a browser that
-# carries a live Facebook session - so anything outside this set is refused at
-# load time rather than navigated to.
-ALLOWED_URL_HOSTS: frozenset[str] = frozenset(
-    {
-        "facebook.com",
-        "www.facebook.com",
-        "m.facebook.com",
-        "messenger.com",
-        "www.messenger.com",
-    }
-)
+# Hosts a conversation URL is allowed to point at, across every platform.
+# Targets are operator-supplied (and editable through the dashboard), and they
+# are handed to a browser carrying live sessions for both products - so anything
+# outside this set is refused at load time rather than navigated to.
+ALLOWED_URL_HOSTS: frozenset[str] = platforms.ALL_HOSTS
 
-# Phrases that indicate a conversation cannot receive a message. Matched
-# case-insensitively against the visible page text.
-BLOCK_PHRASES: tuple[str, ...] = (
+# Messenger's block phrases, kept for backwards compatibility. Platform-aware
+# code should read `platform.block_phrases` instead - Instagram words these
+# differently and a shared list would miss its variants.
+BLOCK_PHRASES: tuple[str, ...] = platforms.MESSENGER.block_phrases
+_LEGACY_BLOCK_PHRASES: tuple[str, ...] = (
     "Message unavailable",
     "You can't message this Page",
     "You can't message this account",
@@ -173,10 +176,10 @@ BLOCK_PHRASES: tuple[str, ...] = (
     "The link you followed may be broken",
 )
 
-# Candidate selectors for the message composer. The first one that becomes
-# visible is used, which keeps the automation resilient to Messenger's
-# frequently changing markup.
-COMPOSER_SELECTORS: tuple[str, ...] = (
+# Messenger's composer selectors, kept for backwards compatibility.
+# Platform-aware code should read `platform.composer_selectors`.
+COMPOSER_SELECTORS: tuple[str, ...] = platforms.MESSENGER.composer_selectors
+_LEGACY_COMPOSER_SELECTORS: tuple[str, ...] = (
     'div[aria-label="Message"][contenteditable="true"]',
     'div[aria-label^="Message"][role="textbox"]',
     'div[contenteditable="true"][role="textbox"]',

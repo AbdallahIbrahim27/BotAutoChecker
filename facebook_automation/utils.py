@@ -20,6 +20,7 @@ from typing import Awaitable, Callable, Dict, List, Optional, TypeVar
 from urllib.parse import urlparse
 
 import config
+import platforms
 
 T = TypeVar("T")
 
@@ -28,6 +29,12 @@ _INVALID_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 # Section name (lower-cased) for the fallback pool used by any page that has no
 # section of its own in ``messages.txt``.
 DEFAULT_MESSAGE_KEY = "default"
+
+# Accepted header names (lower-cased) for the conversation URL column, in
+# priority order. "MessengerURL" is the historical name and is listed first so
+# existing files keep working byte-for-byte; the neutral aliases exist because
+# that name reads oddly next to an instagram.com address.
+URL_COLUMN_ALIASES = ("messengerurl", "conversationurl", "url", "threadurl")
 
 
 # ---------------------------------------------------------------------------
@@ -77,26 +84,43 @@ def atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> None
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class PageTarget:
-    """A single Messenger conversation target loaded from ``pages.csv``."""
+    """A single conversation target loaded from ``pages.csv``.
+
+    ``platform`` is inferred from the URL host at load time rather than declared
+    in the CSV, so it can never disagree with the address actually being opened.
+    """
 
     name: str
     url: str
+    platform: "platforms.Platform" = platforms.MESSENGER
+
+    @property
+    def platform_key(self) -> str:
+        """Short key of the owning platform (``"messenger"``/``"instagram"``)."""
+        return self.platform.key
+
+    @property
+    def platform_label(self) -> str:
+        """Human-readable platform name, for logs and the dashboard."""
+        return self.platform.label
 
 
 class InvalidTargetURL(ValueError):
     """Raised when a conversation URL is not an allowed Messenger address."""
 
 
-def validate_target_url(url: str) -> str:
-    """Return *url* if it is a usable Messenger conversation address.
+def resolve_target_url(url: str) -> "platforms.Platform":
+    """Return the platform *url* belongs to, or raise :class:`InvalidTargetURL`.
 
     Targets come from an operator-editable CSV (writable through the dashboard)
-    and are handed straight to ``page.goto`` on a browser carrying a live
-    Facebook session. Without a check, a typo or an untrusted editor could point
-    that authenticated browser at ``file:///`` or an arbitrary origin, so the
-    scheme and host are constrained to Facebook/Messenger over HTTPS.
+    and are handed straight to ``page.goto`` on a browser carrying live sessions
+    for both products. Without a check, a typo or an untrusted editor could
+    point that authenticated browser at ``file:///`` or an arbitrary origin, so
+    the scheme and host are constrained to the known platforms over HTTPS.
 
-    Raises :class:`InvalidTargetURL` describing the specific problem.
+    Resolving and validating are the same operation on purpose: a URL is valid
+    precisely because some platform claims its host, so there is no way to accept
+    an address without also knowing which product it belongs to.
     """
     parsed = urlparse(url)
     if parsed.scheme != "https":
@@ -104,8 +128,23 @@ def validate_target_url(url: str) -> str:
             f"must use https (got {parsed.scheme or 'no'} scheme): {url}"
         )
     host = (parsed.hostname or "").lower()
-    if host not in config.ALLOWED_URL_HOSTS:
-        raise InvalidTargetURL(f"host {host or '(none)'} is not a Messenger host: {url}")
+    platform = platforms.for_host(host)
+    if platform is None:
+        known = ", ".join(sorted(platforms.ALL_HOSTS))
+        raise InvalidTargetURL(
+            f"host {host or '(none)'} is not a supported conversation host "
+            f"(expected one of: {known}): {url}"
+        )
+    return platform
+
+
+def validate_target_url(url: str) -> str:
+    """Return *url* if it is a usable conversation address.
+
+    Thin wrapper over :func:`resolve_target_url`, kept because callers and tests
+    use it as a boolean-ish check.
+    """
+    resolve_target_url(url)
     return url
 
 
@@ -151,12 +190,20 @@ def read_pages(
     path: Path = config.PAGES_CSV,
     logger: Optional[logging.Logger] = None,
 ) -> List[PageTarget]:
-    """Load the list of page targets from ``data/pages.csv``.
+    """Load the list of conversation targets from ``data/pages.csv``.
 
-    The CSV must contain ``PageName`` and ``MessengerURL`` columns. Rows are
-    skipped when the URL is missing or is not an allowed Messenger address; each
-    skip is reported through *logger* because a silently ignored row means a page
-    the operator believes is monitored is not being monitored at all.
+    One file holds targets for every platform. Each row's platform is inferred
+    from its URL host, so a Messenger link and an Instagram link sit side by side
+    with no extra column and no migration.
+
+    The CSV must contain a ``PageName`` column and a URL column. ``MessengerURL``
+    is the historical name and still works; ``ConversationURL`` and ``URL`` are
+    accepted as platform-neutral alternatives, since "MessengerURL" reads oddly
+    next to an instagram.com address.
+
+    Rows are skipped when the URL is missing or its host belongs to no known
+    platform; each skip is reported through *logger*, because a silently ignored
+    row means a page the operator believes is monitored is not being monitored.
 
     Raises :class:`FileNotFoundError` if the file is missing and
     :class:`ValueError` if no valid rows are found.
@@ -173,11 +220,15 @@ def read_pages(
             raise ValueError(f"Pages file has no header row: {path}")
         normalized = {name.strip().lower(): name for name in reader.fieldnames}
         name_col = normalized.get("pagename")
-        url_col = normalized.get("messengerurl")
+        # First alias present wins, so an existing file keeps working untouched.
+        url_col = next(
+            (normalized[alias] for alias in URL_COLUMN_ALIASES if alias in normalized),
+            None,
+        )
         if name_col is None or url_col is None:
             raise ValueError(
-                "pages.csv must contain 'PageName' and 'MessengerURL' columns; "
-                f"found {reader.fieldnames}"
+                "pages.csv must contain a 'PageName' column and one of "
+                f"{', '.join(sorted(URL_COLUMN_ALIASES))}; found {reader.fieldnames}"
             )
         for row in reader:
             url = (row.get(url_col) or "").strip()
@@ -187,18 +238,18 @@ def read_pages(
             if not url:
                 skipped += 1
                 log.warning(
-                    "pages.csv: '%s' has no MessengerURL and will NOT be "
-                    "monitored. Add its conversation link to activate it.",
-                    name or "(unnamed row)",
+                    "pages.csv: '%s' has no %s and will NOT be monitored. "
+                    "Add its conversation link to activate it.",
+                    name or "(unnamed row)", url_col,
                 )
                 continue
             try:
-                validate_target_url(url)
+                platform = resolve_target_url(url)
             except InvalidTargetURL as exc:
                 skipped += 1
                 log.error("pages.csv: refusing target '%s' - %s", name or url, exc)
                 continue
-            targets.append(PageTarget(name=name or url, url=url))
+            targets.append(PageTarget(name=name or url, url=url, platform=platform))
 
     if skipped:
         log.warning(
@@ -208,7 +259,32 @@ def read_pages(
         )
     if not targets:
         raise ValueError(f"No valid page rows found in {path}")
+
+    # Report the platform split once at load. An operator who pastes an
+    # Instagram link into a Messenger-only setup otherwise gets no signal that a
+    # second login is now required until the run stops mid-cycle to ask for it.
+    breakdown = platforms_in_use(targets)
+    if len(breakdown) > 1:
+        log.info(
+            "Loaded targets across %d platforms: %s",
+            len(breakdown),
+            ", ".join(f"{p.label} ({n})" for p, n in breakdown.items()),
+        )
     return targets
+
+
+def platforms_in_use(targets: List[PageTarget]) -> Dict["platforms.Platform", int]:
+    """Return ``{platform: target count}`` for *targets*, in registry order.
+
+    Drives two things: which platforms the session manager must authenticate,
+    and the per-platform breakdown the dashboard shows.
+    """
+    counts: Dict["platforms.Platform", int] = {}
+    for platform in platforms.ALL:
+        matching = sum(1 for t in targets if t.platform is platform)
+        if matching:
+            counts[platform] = matching
+    return counts
 
 
 # ---------------------------------------------------------------------------
